@@ -10,7 +10,7 @@
 import { auth }          from "@/lib/auth";
 import { prisma }        from "@/lib/prisma";
 import { headers }       from "next/headers";
-import { callSoap, type ErpError } from "@/lib/erp-soap";
+import { callSoap, claveLote, type ErpError } from "@/lib/erp-soap";
 
 // ── Tipos ──────────────────────────────────────────────────────────────────
 interface ProductoLote {
@@ -131,7 +131,10 @@ export async function POST(req: Request) {
       try {
         // ── 1. Deduplicar input y filtrar los ya registrados en DB ─────────
         const uniqueInput = Array.from(
-          new Map(productos.map((p) => [`${p.codigo}|${p.lote}`, p])).values()
+          new Map(productos.map((p) => [
+            claveLote(p.codigo, p.lote),
+            { codigo: p.codigo.trim(), lote: p.lote.trim() },
+          ])).values()
         );
 
         const existentes = await prisma.loteCreado.findMany({
@@ -139,9 +142,9 @@ export async function POST(req: Request) {
           select: { codigoProducto: true, lote: true },
         });
 
-        const existenteSet = new Set(existentes.map((e) => `${e.codigoProducto}|${e.lote}`));
-        const omitidos = uniqueInput.filter((p) =>  existenteSet.has(`${p.codigo}|${p.lote}`));
-        const nuevos   = uniqueInput.filter((p) => !existenteSet.has(`${p.codigo}|${p.lote}`));
+        const existenteSet = new Set(existentes.map((e) => claveLote(e.codigoProducto, e.lote)));
+        const omitidos = uniqueInput.filter((p) =>  existenteSet.has(claveLote(p.codigo, p.lote)));
+        const nuevos   = uniqueInput.filter((p) => !existenteSet.has(claveLote(p.codigo, p.lote)));
 
         // ── 2. Si todos ya existen, responder de inmediato ─────────────────
         if (nuevos.length === 0) {

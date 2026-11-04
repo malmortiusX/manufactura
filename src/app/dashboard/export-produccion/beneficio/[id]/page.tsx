@@ -8,6 +8,8 @@
 import { useState, useEffect, useCallback } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { leerLotesStream } from "@/lib/lotes-stream";
+import ConsumoOpg1Panel from "@/components/export-produccion/ConsumoOpg1Panel";
+import type { AjusteLineaOpg1, LineaConsumoOpg1 } from "@/lib/consumo-opg1";
 
 interface ProductRow {
   IDMVDCTO?: number;
@@ -24,11 +26,6 @@ interface ProductRow {
   NRODCTO?: string;
   TIPODCTO?: string;
   ORIGEN?: string;
-}
-
-interface ConsumoRow {
-  CODIGO_PRODUCTO: string; LOTE_PRODUCTO: string; BODEGA: string;
-  UNIDAD_PRODUCTO: string; KIL: number; UND: number;
 }
 
 interface Filtro {
@@ -109,9 +106,8 @@ interface TransmitResult {
     xml3:              string;
     xmlLotesEpgOpg2:   string;
   };
-  existenciaCheck?:     ExistenciaCheck;
+  existenciaCheck?:     { items: LineaConsumoOpg1[]; suficiente: boolean };
   existenciaCheckOpg2?: ExistenciaCheck;
-  reviewConsumo?:       { fifoRows: ConsumoRow[] };
 }
 
 interface RowOpg1 {
@@ -646,80 +642,6 @@ function ExistenciaCheckPanel({
   );
 }
 
-// ── Panel de revisión de consumo OPG2 ────────────────────────────────────
-function ConsumoOpg2ReviewPanel({
-  rows, opg2Num, onConfirmar, retrying,
-}: {
-  rows:        ConsumoRow[];
-  opg2Num:     number;
-  onConfirmar: () => void;
-  retrying:    boolean;
-}) {
-  const totalKil = rows.reduce((s, r) => s + Number(r.KIL), 0);
-  const totalUnd = rows.reduce((s, r) => s + Number(r.UND), 0);
-
-  return (
-    <div className="bg-white rounded-2xl border border-blue-200 shadow-sm overflow-hidden">
-      <div className="flex items-center justify-between px-5 py-3 border-b border-blue-100 bg-blue-50">
-        <div className="flex items-center gap-2">
-          <svg className="w-4 h-4 text-blue-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-          </svg>
-          <span className="text-xs font-semibold text-blue-700 uppercase tracking-wider">
-            Verificación de consumo OPG2 #{opg2Num}
-          </span>
-        </div>
-        <button
-          onClick={onConfirmar}
-          disabled={retrying}
-          className="flex items-center gap-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 px-3 py-1.5 rounded-lg transition-colors"
-        >
-          {retrying ? "Enviando…" : "Confirmar y continuar"}
-        </button>
-      </div>
-      <div className="p-4 space-y-3">
-        <p className="text-xs text-blue-700">
-          Revise los artículos y cantidades que se consumirán en la OPG2. Las órdenes de producción ya fueron enviadas al ERP.
-          Presione <strong>Confirmar y continuar</strong> para enviar el consumo (SPG).
-        </p>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50">
-                <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Código</th>
-                <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Lote</th>
-                <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Bodega</th>
-                <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">U/M</th>
-                <th className="text-right px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Kilogramos</th>
-                <th className="text-right px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Unidades</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {rows.map((row, i) => (
-                <tr key={i} className="hover:bg-slate-50">
-                  <td className="px-3 py-2 font-mono text-slate-700">{row.CODIGO_PRODUCTO}</td>
-                  <td className="px-3 py-2 text-slate-600">{row.LOTE_PRODUCTO || <span className="italic text-slate-400">sin lote</span>}</td>
-                  <td className="px-3 py-2 text-slate-600">{row.BODEGA || "—"}</td>
-                  <td className="px-3 py-2 text-slate-600">{row.UNIDAD_PRODUCTO}</td>
-                  <td className="px-3 py-2 text-right tabular-nums text-slate-700 font-medium">{fmtNum(Number(row.KIL))}</td>
-                  <td className="px-3 py-2 text-right tabular-nums text-slate-700 font-medium">{fmtNum(Number(row.UND))}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="border-t-2 border-slate-200 bg-slate-50">
-                <td colSpan={4} className="px-3 py-2 text-xs font-semibold text-slate-500 uppercase">Total</td>
-                <td className="px-3 py-2 text-right font-bold text-slate-800 tabular-nums">{fmtNum(totalKil)}</td>
-                <td className="px-3 py-2 text-right font-bold text-slate-800 tabular-nums">{fmtNum(totalUnd)}</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ── Panel XML colapsable: preview antes de enviar ────────────────────────
 function XmlsPreview({ preview }: { preview: { xmlLotes: string; xml1: string } }) {
   const [open, setOpen] = useState(false);
@@ -813,7 +735,8 @@ export default function BeneficioDetailPage() {
   const [rowsOpg1, setRowsOpg1] = useState<RowOpg1[]>([]);
   const [rowsConsumo, setRowsConsumo]               = useState<ProductRow[]>([]);
   const [selectedConsumoIdx, setSelectedConsumoIdx] = useState<Set<number>>(new Set());
-  const [pendingConsumoReview, setPendingConsumoReview] = useState<{ fifoRows: ConsumoRow[] } | null>(null);
+  const [valoresConsumoOpg1, setValoresConsumoOpg1] = useState<Record<string, string>>({});
+  const [envioIniciado, setEnvioIniciado] = useState(false);
   const [bache, setBache]     = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState<string | null>(null);
@@ -838,7 +761,8 @@ export default function BeneficioDetailPage() {
     setBache(null);
     setRows([]);
     setRowsConsumo([]);
-    setPendingConsumoReview(null);
+    setValoresConsumoOpg1({});
+    setEnvioIniciado(false);
     setRowsOpg1([]);
     setLoading(true);
     setError(null);
@@ -906,7 +830,8 @@ export default function BeneficioDetailPage() {
     setBache(null);
     setRows([]);
     setRowsConsumo([]);
-    setPendingConsumoReview(null);
+    setValoresConsumoOpg1({});
+    setEnvioIniciado(false);
     setRowsOpg1([]);
     setLoading(true);
     setError(null);
@@ -1005,7 +930,10 @@ export default function BeneficioDetailPage() {
   const xmlLotes    = filtro ? buildXMLLotes(rows, fechaYMD(filtro.fecha)) : "";
   const xml1        = filtro ? buildXML1(filtro, rowsOpg1, consecOpg1, sinLoteSet) : "";
 
-  const transmitir = useCallback(async (esReintento = false, confirmedConsumoOpg2?: ConsumoRow[]) => {
+  const transmitir = useCallback(async (
+    esReintento = false,
+    consumoOpg1Confirmado?: AjusteLineaOpg1[],
+  ) => {
     if (!bache || !filtro) return;
 
     // Filas de consumo seleccionadas por el usuario
@@ -1016,15 +944,14 @@ export default function BeneficioDetailPage() {
       return;
     }
 
+    setEnvioIniciado(true);
     if (esReintento) {
       setRetrying(true);
-      setPendingConsumoReview(null);
     } else {
       setTransmitting(true);
       setTransmitResult(null);
       setLotesResult(null);
       setLotesProgreso(null);
-      setPendingConsumoReview(null);
     }
     setTransmitError(null);
 
@@ -1133,7 +1060,7 @@ export default function BeneficioDetailPage() {
           logId1:          logId1                  ?? undefined,
           logId2:          transmitResult?.logId2  ?? undefined,
           prevConsecOpg2:  (transmitResult?.opg2Num ?? 0) > 0 ? transmitResult!.opg2Num : undefined,
-          confirmedConsumoOpg2: confirmedConsumoOpg2 ?? undefined,
+          consumoOpg1Confirmado: consumoOpg1Confirmado ?? undefined,
         }),
       });
       const text = await res.text();
@@ -1141,12 +1068,10 @@ export default function BeneficioDetailPage() {
       const data = JSON.parse(text);
       if (!res.ok) throw new Error(data.error ?? "Error al transmitir");
       setTransmitResult(data);
-      // El SPG de OPG2 queda en pausa hasta que el usuario revise y confirme las filas
-      if (data.reviewConsumo?.fifoRows?.length) {
-        setPendingConsumoReview({ fifoRows: data.reviewConsumo.fifoRows });
-      }
     } catch (err: unknown) {
       setTransmitError(err instanceof Error ? err.message : "Error desconocido");
+      // Falló antes de tener resultados: se vuelven a mostrar las tablas para corregir la selección
+      if (!esReintento) setEnvioIniciado(false);
     } finally {
       setTransmitting(false);
       setRetrying(false);
@@ -1279,14 +1204,6 @@ export default function BeneficioDetailPage() {
         </div>
       )}
 
-      {/* Resultado lotes */}
-      {lotesResult && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
-          <p className="text-sm font-semibold text-slate-700">Paso 1 — Registro de lotes</p>
-          <LotesResultPanel result={lotesResult} />
-        </div>
-      )}
-
       {/* Banner modo reanudación */}
       {isResumeMode && (
         <div className="flex items-start gap-3 bg-amber-50 border border-amber-200 text-amber-800 text-sm px-4 py-3 rounded-xl">
@@ -1299,19 +1216,6 @@ export default function BeneficioDetailPage() {
             Presione <strong>Continuar transmisión</strong> para reanudar desde el paso donde se detuvo.
           </span>
         </div>
-      )}
-
-      {/* XMLs antes de enviar (visible mientras transmite y hasta que llega el resultado) */}
-      {xmlsPreview && !tr && <XmlsPreview preview={xmlsPreview} />}
-
-      {/* XMLs generados (tras transmisión exitosa o con error) */}
-      {tr && (
-        <XmlsGenerados
-          preview={xmlsPreview}
-          xmls={tr.xmls}
-          opg1Num={tr.opg1Num}
-          opg2Num={tr.opg2Num}
-        />
       )}
 
       {/* Resultados transmisión */}
@@ -1347,11 +1251,14 @@ export default function BeneficioDetailPage() {
                   ? () => transmitir(true) : undefined
               }
             />
-            {/* Panel de existencias insuficientes — bloquea el SPG OPG1 */}
-            {tr.existenciaCheck && !tr.existenciaCheck.suficiente && (
-              <ExistenciaCheckPanel
-                check={tr.existenciaCheck}
-                onReverificar={() => transmitir(true)}
+            {/* Revisión del consumo OPG1 — el SPG no se envía hasta confirmar */}
+            {tr.existenciaCheck && (
+              <ConsumoOpg1Panel
+                items={tr.existenciaCheck.items}
+                valores={valoresConsumoOpg1}
+                onCambiar={(clave, valor) => setValoresConsumoOpg1((prev) => ({ ...prev, [clave]: valor }))}
+                onActualizar={() => transmitir(true)}
+                onConfirmar={(ajustes) => transmitir(true, ajustes)}
                 loading={retrying}
               />
             )}
@@ -1379,7 +1286,7 @@ export default function BeneficioDetailPage() {
                 }
                 onReintentarConsumo={
                   !tr.opg2.consumo.exitoso && tr.opg2.orden.exitoso &&
-                  !tr.existenciaCheckOpg2 && !pendingConsumoReview
+                  !tr.existenciaCheckOpg2
                     ? () => transmitir(true) : undefined
                 }
                 onReintentarEntrega={
@@ -1396,17 +1303,16 @@ export default function BeneficioDetailPage() {
                   loading={retrying}
                 />
               )}
-              {/* Revisión del consumo OPG2 — pausa antes de enviar el SPG */}
-              {pendingConsumoReview && (
-                <ConsumoOpg2ReviewPanel
-                  rows={pendingConsumoReview.fifoRows}
-                  opg2Num={tr.opg2Num}
-                  onConfirmar={() => transmitir(true, pendingConsumoReview.fifoRows)}
-                  retrying={retrying}
-                />
-              )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Resultado lotes */}
+      {lotesResult && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+          <p className="text-sm font-semibold text-slate-700">Paso 1 — Registro de lotes</p>
+          <LotesResultPanel result={lotesResult} />
         </div>
       )}
 
@@ -1432,7 +1338,7 @@ export default function BeneficioDetailPage() {
       )}
 
       {/* Tabla Consumo (OPG2) — el usuario selecciona qué se consume */}
-      {(rowsConsumo.length > 0 || loading) && (
+      {!envioIniciado && (rowsConsumo.length > 0 || loading) && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100 bg-slate-50 gap-3 flex-wrap">
             <div className="flex items-center gap-2">
@@ -1550,7 +1456,7 @@ export default function BeneficioDetailPage() {
       )}
 
       {/* Tabla de productos */}
-      {(rows.length > 0 || loading) && (
+      {!envioIniciado && (rows.length > 0 || loading) && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -1617,6 +1523,17 @@ export default function BeneficioDetailPage() {
             )}
           </div>
         </div>
+      )}
+
+      {/* XMLs: solo para diagnóstico, por eso van al final */}
+      {xmlsPreview && !tr && <XmlsPreview preview={xmlsPreview} />}
+      {tr && (
+        <XmlsGenerados
+          preview={xmlsPreview}
+          xmls={tr.xmls}
+          opg1Num={tr.opg1Num}
+          opg2Num={tr.opg2Num}
+        />
       )}
     </div>
   );

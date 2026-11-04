@@ -19,6 +19,11 @@ export interface DocResult {
   respuestaRaw:  string;
 }
 
+// Clave para comparar lotes en JS igual que SQL Server: Mvdcto trae CHAR con espacios
+// al final y la intercalación no distingue mayúsculas.
+export const claveLote = (codigo: string, lote: string): string =>
+  `${codigo.trim().toUpperCase()}|${lote.trim().toUpperCase()}`;
+
 // ── Parser de respuesta SOAP ───────────────────────────────────────────────
 // 1. Lee <printTipoError> — 0 = éxito, cualquier otro = error.
 // 2. Si hay error, extrae los bloques <Table> del diffgram con indexOf/split

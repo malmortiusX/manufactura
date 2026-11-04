@@ -17,9 +17,12 @@ import {
   queryComponentesOP,
   queryExistenciaLote,
   queryInventarioRefLote,
+  claveLote,
   type DocResult,
   type ComponenteOP,
 } from "@/lib/erp-soap";
+
+import { prepararConsumoOpg1, type AjusteLineaOpg1, type LineaConsumoOpg1 } from "@/lib/consumo-opg1";
 
 export type { ErpError, DocResult } from "@/lib/erp-soap";
 
@@ -670,10 +673,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     logId1?:              number;
     logId2?:              number;
     prevConsecOpg2?:      number;
-    confirmedConsumoOpg2?: RowXml3[];
+    // Presente = el usuario confirmó el consumo de OPG1. Solo trae las cantidades que cambió.
+    consumoOpg1Confirmado?: AjusteLineaOpg1[];
   };
   const { bache, consecOpg1, xml1, lotesPorProducto = {}, rows = [], rowsConsumo = [], logId1,
-          logId2: bodyLogId2, prevConsecOpg2, confirmedConsumoOpg2 } = body;
+          logId2: bodyLogId2, prevConsecOpg2, consumoOpg1Confirmado } = body;
 
   const ccostoConsumo    = filtro.ccostoConsumo?.trim()    ?? "";
   const ccostoEntrega    = filtro.ccostoEntrega?.trim()    ?? "";
@@ -774,7 +778,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
 
     // Resultado de verificación de existencias OPG1 (solo cuando son insuficientes)
-    let existenciaCheck:     { items: ExistenciaComparacion[]; suficiente: boolean } | null = null;
+    let existenciaCheck:     { items: LineaConsumoOpg1[]; suficiente: boolean } | null = null;
     // Resultado de verificación de existencias OPG2 (solo cuando son insuficientes)
     let existenciaCheckOpg2: { items: ExistenciaComparacion[]; suficiente: boolean } | null = null;
 
@@ -889,8 +893,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
               where:  { OR: ppLotes.map((p) => ({ codigoProducto: p.codigo, lote: p.lote })) },
               select: { codigoProducto: true, lote: true },
             });
-            const existenteSet = new Set(existentes.map((e) => `${e.codigoProducto}|${e.lote}`));
-            const lotesNuevos  = ppLotes.filter((p) => !existenteSet.has(`${p.codigo}|${p.lote}`));
+            const existenteSet = new Set(existentes.map((e) => claveLote(e.codigoProducto, e.lote)));
+            const lotesNuevos  = ppLotes.filter((p) => !existenteSet.has(claveLote(p.codigo, p.lote)));
             if (lotesNuevos.length > 0) await enviarLotesIndividual(lotesNuevos, fecha);
           } catch { /* continuar aunque falle la creación de lotes PP */ }
         }
@@ -946,22 +950,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           // antiguo primero) para construir el XML de consumo.
           if (log2State?.estadoConsumoProduccion === "ENVIADO") {
             consumoOpg2Result = skip(log2State.respuestaConsumoProduccion);
-          } else if (confirmedConsumoOpg2 && confirmedConsumoOpg2.length > 0) {
-            // El usuario ya revisó y confirmó — usar filas directamente sin recalcular FIFO
-            send({ type: "step", paso: 6, msg: "Enviando consumo OPG2 (SPG)…" });
-            try {
-              xml2b = buildXML2Consumo(
-                co, filtro.nombre, fecha, consecOpg2,
-                confirmedConsumoOpg2,
-                filtro.bodegaItemPadre?.trim() ?? "",
-                ppCodigo,
-                filtro.motivoConsumo?.trim() ?? "",
-                ccostoConsumo,
-                unNegocioConsumo,
-              );
-              await prisma.opgLog.update({ where: { id: log2Id }, data: { xml2: xml2b } });
-              consumoOpg2Result = await callSoap(xml2b);
-            } catch (e) { consumoOpg2Result = mkErr(e); }
           } else {
             send({ type: "step", paso: 5, msg: "Verificando existencias OPG2…" });
             try {
@@ -1074,21 +1062,21 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
                     }
                   }
 
-                  // Pausar para revisión del usuario antes de enviar el SPG
-                  await prisma.opgLog.update({
-                    where: { id: log1Id },
-                    data: { estadoOrdenProduccion: "ENVIADO", respuestaOrdenProduccion: ordenOpg1Result.respuestaRaw, intentos: { increment: 1 } },
-                  });
-                  await prisma.opgLog.update({
-                    where: { id: log2Id },
-                    data: { estadoOrdenProduccion: "ENVIADO", respuestaOrdenProduccion: ordenOpg2Result.respuestaRaw, intentos: { increment: 1 } },
-                  });
-                  send({ type: "reviewConsumo",
-                    logId1: log1Id, logId2: log2Id,
-                    opg1Num: consecOpg1, opg2Num: consecOpg2,
+                  if (fifoRows.length === 0) {
+                    throw new Error("Los registros seleccionados no tienen cantidades a consumir");
+                  }
+                  send({ type: "step", paso: 6, msg: "Enviando consumo OPG2 (SPG)…" });
+                  xml2b = buildXML2Consumo(
+                    co, filtro.nombre, fecha, consecOpg2,
                     fifoRows,
-                  });
-                  return;
+                    filtro.bodegaItemPadre?.trim() ?? "",
+                    ppCodigo,
+                    filtro.motivoConsumo?.trim() ?? "",
+                    ccostoConsumo,
+                    unNegocioConsumo,
+                  );
+                  await prisma.opgLog.update({ where: { id: log2Id }, data: { xml2: xml2b } });
+                  consumoOpg2Result = await callSoap(xml2b);
                 }
               } else {
                 // Sin registros seleccionados: usar componentes del ERP (fallback)
@@ -1131,8 +1119,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
                   where:  { OR: ppEntregaLotes.map((p) => ({ codigoProducto: p.codigo, lote: p.lote })) },
                   select: { codigoProducto: true, lote: true },
                 });
-                const existenteSet = new Set(existentes.map((e) => `${e.codigoProducto}|${e.lote}`));
-                const lotesNuevos  = ppEntregaLotes.filter((p) => !existenteSet.has(`${p.codigo}|${p.lote}`));
+                const existenteSet = new Set(existentes.map((e) => claveLote(e.codigoProducto, e.lote)));
+                const lotesNuevos  = ppEntregaLotes.filter((p) => !existenteSet.has(claveLote(p.codigo, p.lote)));
                 if (lotesNuevos.length > 0) await enviarLotesIndividual(lotesNuevos, fecha);
               }
             } catch { /* continuar aunque falle la creación de lotes */ }
@@ -1166,8 +1154,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             where:  { OR: ppConLoteLotes.map((p) => ({ codigoProducto: p.codigo, lote: p.lote })) },
             select: { codigoProducto: true, lote: true },
           });
-          const existenteSet = new Set(existentes.map((e) => `${e.codigoProducto}|${e.lote}`));
-          const lotesNuevos  = ppConLoteLotes.filter((p) => !existenteSet.has(`${p.codigo}|${p.lote}`));
+          const existenteSet = new Set(existentes.map((e) => claveLote(e.codigoProducto, e.lote)));
+          const lotesNuevos  = ppConLoteLotes.filter((p) => !existenteSet.has(claveLote(p.codigo, p.lote)));
           if (lotesNuevos.length > 0) await enviarLotesIndividual(lotesNuevos, fecha);
         } catch { /* continuar aunque falle */ }
       }
@@ -1183,177 +1171,30 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           try {
             const componentes1ToConsume = opg1Componentes.filter((c) => c.cantidadPendiente1 > 0);
 
-            // ── Verificar existencias OPG1 antes de consumir ───────────────
-            // Consulta WS_FENIX_EXISTENCIALOTE_OP con el número de OPG1.
-            // La misma respuesta sirve tanto para saber cuánto se necesita
-            // (sum Cantidad_pendiente por Bodega+Referencia) como para saber
-            // cuánto hay disponible (Cantidad_disponible por Bodega+Referencia+Lote).
-            // Si alguna (bodega, ref) no tiene stock suficiente se bloquea el SPG
-            // y se devuelve existenciaCheck al cliente para que el usuario ajuste
-            // en el ERP y reintente (transmitir(true)).
+            // ── Verificar existencias y preparar el consumo línea por línea ──────
             let existenciasOk    = true;
             let lotesParaConsumo: Xml2Line[] | null = null;
             try {
               const existencias = await queryExistenciaLote(co, "OPG", consecOpg1);
+              const { items, suficiente, lineas } = prepararConsumoOpg1(componentes1ToConsume, existencias, consumoOpg1Confirmado);
 
-              // ── Paso A: sumatoria de pendiente por (Bodega_id, Hijo_Referencia) ──
-              // El WS devuelve una fila por cada línea de requerimiento de la OP;
-              // las sumamos para obtener el total a consumir de esa bodega+referencia.
-              type NeedEntry = { bodegaId: string; referencia: string; pendiente1: number; pendiente2: number };
-              const needMap = new Map<string, NeedEntry>();
-              for (const e of existencias) {
-                const bId = e.bodegaId.trim();
-                const ref = e.referencia.trim();
-                const key = `${bId}\x00${ref}`;
-                const prev = needMap.get(key);
-                if (!prev) {
-                  needMap.set(key, { bodegaId: bId, referencia: ref, pendiente1: e.pendiente1, pendiente2: e.pendiente2 });
-                } else {
-                  prev.pendiente1 += e.pendiente1;
-                  prev.pendiente2 += e.pendiente2;
-                }
-              }
-
-              // ── Paso B: existencias por (Bodega_id, Hijo_Referencia, Lote) ──────
-              // El WS repite la misma posición de stock una vez por línea de
-              // requerimiento → se deduplica conservando el mayor disponible1 visto.
-              type StockEntry = { bodegaId: string; referencia: string; lote: string; disponible1: number; disponible2: number };
-              const stockMap = new Map<string, StockEntry>();
-              for (const e of existencias) {
-                const bId  = e.bodegaId.trim();
-                const ref  = e.referencia.trim();
-                const lote = e.lote.trim();
-                const key  = `${bId}\x00${ref}\x00${lote}`;
-                const prev = stockMap.get(key);
-                if (!prev || e.disponible1 > prev.disponible1) {
-                  stockMap.set(key, { bodegaId: bId, referencia: ref, lote, disponible1: e.disponible1, disponible2: e.disponible2 });
-                }
-              }
-
-              // ── Paso C: total disponible por (Bodega_id, Hijo_Referencia) ────────
-              // Suma de disponible1 en todos los lotes de esa bodega+referencia.
-              const availMap = new Map<string, number>();
-              for (const pos of stockMap.values()) {
-                const key = `${pos.bodegaId}\x00${pos.referencia}`;
-                availMap.set(key, (availMap.get(key) ?? 0) + pos.disponible1);
-              }
-
-              // ── Paso D: construir items de comparación (uno por posición de stock) ─
-              // Se redondea a 4 decimales antes de comparar para evitar falsos
-              // negativos por errores de punto flotante (ej. 3494.9899999... < 3494.99).
-              const r4 = (n: number) => Math.round(n * 10000) / 10000;
-              const items: ExistenciaComparacion[] = [];
-              for (const pos of stockMap.values()) {
-                const needKey    = `${pos.bodegaId}\x00${pos.referencia}`;
-                const aConsumir1 = needMap.get(needKey)?.pendiente1 ?? 0;
-                const totalDisp  = availMap.get(needKey) ?? 0;
-                items.push({
-                  bodegaId:    pos.bodegaId,
-                  referencia:  pos.referencia,
-                  lote:        pos.lote,
-                  disponible1: pos.disponible1,
-                  disponible2: pos.disponible2,
-                  aConsumir1,
-                  suficiente:  r4(totalDisp) >= r4(aConsumir1),
-                });
-              }
-
-              // Referencias requeridas sin ninguna posición de stock → disponible = 0
-              for (const [key, need] of needMap.entries()) {
-                const hasStock = [...stockMap.keys()].some((k) => k.startsWith(key + "\x00"));
-                if (!hasStock && need.pendiente1 > 0) {
-                  items.push({
-                    bodegaId:    need.bodegaId,
-                    referencia:  need.referencia,
-                    lote:        "",
-                    disponible1: 0,
-                    disponible2: 0,
-                    aConsumir1:  need.pendiente1,
-                    suficiente:  false,
-                  });
-                }
-              }
-
-              const todoSuficiente = items.every((i) => i.suficiente);
-              if (!todoSuficiente) {
+              if (!suficiente) {
                 existenciaCheck = { items, suficiente: false };
                 existenciasOk   = false;
-                // consumoOpg1Result queda en PENDIENTE — no se envía el SPG
+              } else if (!consumoOpg1Confirmado && items.length > 0) {
+                // Pausa: el SPG no se envía hasta que el usuario revise y confirme las cantidades
+                existenciaCheck = { items, suficiente: true };
+                existenciasOk   = false;
               } else {
-                // ── Distribuir el consumo FIFO por lotes ──────────────────
-                // Stock mutable por (bodegaId\x00referencia\x00lote).
-                // Se comparte entre todos los padres que consumen el mismo hijo,
-                // de modo que cada padre ve el remanente que dejaron los anteriores.
-                type StockPos = { lote: string; remaining: number };
-                const stockMutable = new Map<string, StockPos[]>();
-                for (const pos of stockMap.values()) {
-                  const key = `${pos.bodegaId}\x00${pos.referencia}`;
-                  const arr = stockMutable.get(key) ?? [];
-                  arr.push({ lote: pos.lote, remaining: pos.disponible1 });
-                  stockMutable.set(key, arr);
+                if (consumoOpg1Confirmado && lineas.length === 0) {
+                  throw new Error("No hay cantidades a consumir en la OPG1");
                 }
-                // Ordenar FIFO: lote vacío primero (sin lote), luego por código de lote
-                for (const arr of stockMutable.values()) {
-                  arr.sort((a, b) => {
-                    if (a.lote === "" && b.lote !== "") return -1;
-                    if (a.lote !== "" && b.lote === "") return  1;
-                    return a.lote.localeCompare(b.lote);
-                  });
-                }
-
-                const lineas: Xml2Line[] = [];
-
-                // Iterar componentes directamente para conservar la relación padre-hijo
-                for (const comp of componentes1ToConsume) {
-                  const padre  = comp.padreReferencia.trim();
-                  const hijo   = comp.hijoReferencia.trim();
-                  const bodega = comp.bodegaId.trim();
-                  const unidad = comp.hijoUnidad.trim();
-                  const key    = `${bodega}\x00${hijo}`;
-
-                  const positions = stockMutable.get(key);
-
-                  // Producto sin información de lotes en el WS → línea simple
-                  if (!positions || positions.every(p => p.lote === "")) {
-                    lineas.push({
-                      padreReferencia: padre,
-                      hijoReferencia:  hijo,
-                      bodegaId:        bodega,
-                      lote:            "",
-                      hijoUnidad:      unidad,
-                      cantidad1:       comp.cantidadPendiente1,
-                      cantidad2:       comp.cantidadPendiente2,
-                    });
-                    continue;
-                  }
-
-                  // Producto con lotes → distribuir FIFO consumiendo stock global
-                  let rem1       = comp.cantidadPendiente1;
-                  const total1   = comp.cantidadPendiente1;
-                  for (const pos of positions) {
-                    if (rem1 <= 0.00001) break;
-                    if (pos.remaining <= 0.00001) continue;
-                    const take1 = Math.min(pos.remaining, rem1);
-                    const take2 = total1 > 0 && comp.cantidadPendiente2 > 0
-                      ? Math.round((comp.cantidadPendiente2 * (take1 / total1)) * 10000) / 10000
-                      : 0;
-                    lineas.push({
-                      padreReferencia: padre,
-                      hijoReferencia:  hijo,
-                      bodegaId:        bodega,
-                      lote:            pos.lote,
-                      hijoUnidad:      unidad,
-                      cantidad1:       take1,
-                      cantidad2:       take2,
-                    });
-                    pos.remaining -= take1;
-                    rem1          -= take1;
-                  }
-                }
-
                 lotesParaConsumo = lineas;
               }
-            } catch { /* si falla la consulta, continuar con el SPG de todas formas */ }
+            } catch (e) {
+              // Sin esta verificación no se puede validar ni revisar: no se envía el SPG.
+              throw new Error(`No se pudo preparar el consumo de OPG1: ${e instanceof Error ? e.message : String(e)}`);
+            }
 
             if (existenciasOk) {
               if (lotesParaConsumo && lotesParaConsumo.length > 0) {

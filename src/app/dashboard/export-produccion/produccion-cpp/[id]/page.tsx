@@ -8,6 +8,8 @@
 import { useState, useEffect, useCallback } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { leerLotesStream } from "@/lib/lotes-stream";
+import ConsumoOpg1Panel from "@/components/export-produccion/ConsumoOpg1Panel";
+import type { AjusteLineaOpg1, LineaConsumoOpg1 } from "@/lib/consumo-opg1";
 
 interface ProductRow {
   IDMVDCTO: number;
@@ -100,7 +102,7 @@ interface TransmitResult {
     xml2:  string;
     xml3:  string;
   };
-  existenciaCheck?:     ExistenciaCheck;
+  existenciaCheck?:     { items: LineaConsumoOpg1[]; suficiente: boolean };
   existenciaCheckOpg2?: ExistenciaCheck;
 }
 
@@ -113,15 +115,6 @@ interface RowOpg1 {
 }
 
 interface ProductoLote { codigo: string; lote: string; }
-
-interface ConsumoRow {
-  CODIGO_PRODUCTO: string;
-  LOTE_PRODUCTO:   string;
-  BODEGA:          string;
-  UNIDAD_PRODUCTO: string;
-  KIL:             number;
-  UND:             number;
-}
 
 interface LoteCreacionResult {
   exitoso:      boolean;
@@ -694,86 +687,6 @@ function ExistenciaCheckPanel({
   );
 }
 
-// ── Panel de revisión de consumo OPG2 ────────────────────────────────────
-function ConsumoOpg2ReviewPanel({
-  rows, opg2Num, onConfirmar, retrying,
-}: {
-  rows:        ConsumoRow[];
-  opg2Num:     number;
-  onConfirmar: () => void;
-  retrying:    boolean;
-}) {
-  const totalKil = rows.reduce((s, r) => s + Number(r.KIL), 0);
-  const totalUnd = rows.reduce((s, r) => s + Number(r.UND), 0);
-
-  return (
-    <div className="bg-white rounded-2xl border border-blue-200 shadow-sm overflow-hidden">
-      <div className="flex items-center justify-between px-5 py-3 border-b border-blue-100 bg-blue-50">
-        <div className="flex items-center gap-2">
-          <svg className="w-4 h-4 text-blue-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-          </svg>
-          <span className="text-xs font-semibold text-blue-700 uppercase tracking-wider">
-            Verificación de consumo OPG2 #{opg2Num}
-          </span>
-        </div>
-        <button
-          onClick={onConfirmar}
-          disabled={retrying}
-          className="flex items-center gap-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 px-3 py-1.5 rounded-lg transition-colors"
-        >
-          <svg className={`w-3.5 h-3.5 ${retrying ? "animate-spin" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            {retrying
-              ? <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              : <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-            }
-          </svg>
-          {retrying ? "Enviando…" : "Confirmar y continuar"}
-        </button>
-      </div>
-      <div className="p-4 space-y-3">
-        <p className="text-xs text-blue-700">
-          Revise los artículos y cantidades que se consumirán en la OPG2. Las órdenes de producción ya fueron enviadas al ERP.
-          Presione <strong>Confirmar y continuar</strong> para enviar el consumo (SPG).
-        </p>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50">
-                <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Código</th>
-                <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Lote</th>
-                <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Bodega</th>
-                <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">U/M</th>
-                <th className="text-right px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Kilogramos</th>
-                <th className="text-right px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Unidades</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {rows.map((row, i) => (
-                <tr key={i} className="hover:bg-slate-50">
-                  <td className="px-3 py-2 font-mono text-slate-700">{row.CODIGO_PRODUCTO}</td>
-                  <td className="px-3 py-2 text-slate-600">{row.LOTE_PRODUCTO || <span className="italic text-slate-400">sin lote</span>}</td>
-                  <td className="px-3 py-2 text-slate-600">{row.BODEGA || "—"}</td>
-                  <td className="px-3 py-2 text-slate-600">{row.UNIDAD_PRODUCTO}</td>
-                  <td className="px-3 py-2 text-right tabular-nums text-slate-700 font-medium">{fmtNum(Number(row.KIL))}</td>
-                  <td className="px-3 py-2 text-right tabular-nums text-slate-700 font-medium">{fmtNum(Number(row.UND))}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="border-t-2 border-slate-200 bg-slate-50">
-                <td colSpan={4} className="px-3 py-2 text-xs font-semibold text-slate-500 uppercase">Total</td>
-                <td className="px-3 py-2 text-right font-bold text-slate-800 tabular-nums">{fmtNum(totalKil)}</td>
-                <td className="px-3 py-2 text-right font-bold text-slate-800 tabular-nums">{fmtNum(totalUnd)}</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ── Panel colapsable de XMLs previos a la transmisión ────────────────────
 function XmlsPreview({ xmlLotes, xml1 }: { xmlLotes: string; xml1: string }) {
   const [open, setOpen] = useState(false);
@@ -899,11 +812,8 @@ export default function DesPreseDetailPage() {
   const [retrying, setRetrying]             = useState(false);
   const [transmitPaso, setTransmitPaso]     = useState<string | null>(null);
   const [liveResult, setLiveResult]         = useState<TransmitResult | null>(null);
-  const [pendingConsumoReview, setPendingConsumoReview] = useState<{
-    fifoRows: ConsumoRow[];
-    logId2:   number;
-    opg2Num:  number;
-  } | null>(null);
+  const [valoresConsumoOpg1, setValoresConsumoOpg1] = useState<Record<string, string>>({});
+  const [envioIniciado, setEnvioIniciado] = useState(false);
   const [lotesResult, setLotesResult]       = useState<LoteCreacionResult | null>(null);
   const [lotesProgreso, setLotesProgreso]   = useState<{ completado: number; total: number } | null>(null);
   const [xmlsPreview, setXmlsPreview]       = useState<{ xmlLotes: string; xml1: string } | null>(null);
@@ -928,7 +838,8 @@ export default function DesPreseDetailPage() {
     setTransmitError(null);
     setTransmitPaso(null);
     setLiveResult(null);
-    setPendingConsumoReview(null);
+    setValoresConsumoOpg1({});
+    setEnvioIniciado(false);
     setLotesResult(null);
     setLotesProgreso(null);
     setXmlsPreview(null);
@@ -999,7 +910,8 @@ export default function DesPreseDetailPage() {
     setTransmitError(null);
     setTransmitPaso(null);
     setLiveResult(null);
-    setPendingConsumoReview(null);
+    setValoresConsumoOpg1({});
+    setEnvioIniciado(false);
     setLotesResult(null);
     setLotesProgreso(null);
     setXmlsPreview(null);
@@ -1063,7 +975,6 @@ export default function DesPreseDetailPage() {
           xml2:  log1.xml2  ?? "",
           xml3:  log1.xml3  ?? "",
         },
-        existenciaCheck: data.existenciaCheck ?? undefined,
       });
 
       // Vista previa XML1
@@ -1089,7 +1000,10 @@ export default function DesPreseDetailPage() {
   const totalUnd = rows.reduce((s, r) => s + Number(r.UND), 0);
 
 
-  const transmitir = useCallback(async (esReintento = false, confirmedConsumoOpg2?: ConsumoRow[]) => {
+  const transmitir = useCallback(async (
+    esReintento = false,
+    consumoOpg1Confirmado?: AjusteLineaOpg1[],
+  ) => {
     if (!bache || !filtro) return;
 
     // Filas de consumo seleccionadas por el usuario
@@ -1100,16 +1014,15 @@ export default function DesPreseDetailPage() {
       return;
     }
 
+    setEnvioIniciado(true);
     if (esReintento) {
       setRetrying(true);
-      setPendingConsumoReview(null);
     } else {
       setTransmitting(true);
       setTransmitResult(null);
       setLiveResult(null);
       setLotesResult(null);
       setLotesProgreso(null);
-      setPendingConsumoReview(null);
     }
     setTransmitError(null);
     setTransmitPaso(null);
@@ -1230,13 +1143,9 @@ export default function DesPreseDetailPage() {
           rows:                 rowsParaXml3,
           rowsConsumo:          rowsConsumoParaXml,
           logId1:               logId1              ?? undefined,
-          // Tras la primera pasada transmitResult es null; al confirmar la revisión se
-          // reutiliza la OPG2 que quedó en pausa para no crear una nueva.
-          logId2:               transmitResult?.logId2 ?? pendingConsumoReview?.logId2 ?? undefined,
-          prevConsecOpg2:       (transmitResult?.opg2Num ?? pendingConsumoReview?.opg2Num ?? 0) > 0
-                                  ? (transmitResult?.opg2Num ?? pendingConsumoReview?.opg2Num)
-                                  : undefined,
-          confirmedConsumoOpg2: confirmedConsumoOpg2 ?? undefined,
+          logId2:               transmitResult?.logId2          ?? undefined,
+          prevConsecOpg2:       (transmitResult?.opg2Num ?? 0) > 0 ? transmitResult!.opg2Num : undefined,
+          consumoOpg1Confirmado: consumoOpg1Confirmado ?? undefined,
         }),
       });
       if (!res.ok) {
@@ -1264,13 +1173,6 @@ export default function DesPreseDetailPage() {
             setTransmitPaso(String(msg.msg ?? ""));
           } else if (msg.type === "partialResult") {
             setLiveResult(msg as unknown as TransmitResult);
-          } else if (msg.type === "reviewConsumo") {
-            setPendingConsumoReview({
-              fifoRows: (msg.fifoRows as ConsumoRow[]) ?? [],
-              logId2:   Number(msg.logId2),
-              opg2Num:  Number(msg.opg2Num),
-            });
-            setTransmitPaso(null);
           } else if (msg.type === "done") {
             setTransmitResult(msg as unknown as TransmitResult);
             setLiveResult(null);
@@ -1283,16 +1185,18 @@ export default function DesPreseDetailPage() {
       reader.releaseLock();
     } catch (err: unknown) {
       setTransmitError(err instanceof Error ? err.message : "Error desconocido");
+      // Falló antes de tener resultados: se vuelven a mostrar las tablas para corregir la selección
+      if (!esReintento) setEnvioIniciado(false);
     } finally {
       setTransmitting(false);
       setRetrying(false);
     }
-  }, [id, bache, filtro, rows, rowsConsumo, rowsOpg1, selectedConsumoIdx, consecOpg1, logId1, transmitResult, isResumeMode, pendingConsumoReview, setPendingConsumoReview]);
+  }, [id, bache, filtro, rows, rowsConsumo, rowsOpg1, selectedConsumoIdx, consecOpg1, logId1, transmitResult, isResumeMode]);
 
   const tr = transmitResult;
 
-  // Resultado a mostrar: liveResult durante la transmisión o revisión pendiente, transmitResult cuando termina
-  const displayResult = (transmitting || retrying || !!pendingConsumoReview) ? (liveResult ?? transmitResult) : transmitResult;
+  // Resultado a mostrar: liveResult durante la transmisión, transmitResult cuando termina
+  const displayResult = (transmitting || retrying) ? (liveResult ?? transmitResult) : transmitResult;
 
   // Doc activo durante la transmisión (basado en el paso actual)
   const activeDoc = (() => {
@@ -1431,11 +1335,6 @@ export default function DesPreseDetailPage() {
         </div>
       )}
 
-      {/* Vista previa XML1 — disponible antes de transmitir */}
-      {xmlsPreview && !tr && (
-        <XmlsPreview xmlLotes={xmlsPreview.xmlLotes} xml1={xmlsPreview.xml1} />
-      )}
-
       {/* Progreso de creación de lotes */}
       {lotesProgreso && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
@@ -1454,17 +1353,54 @@ export default function DesPreseDetailPage() {
         </div>
       )}
 
-      {/* Resultado lotes */}
-      {lotesResult && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
-          <p className="text-sm font-semibold text-slate-700">Paso 1 — Registro de lotes</p>
-          <LotesResultPanel result={lotesResult} />
-        </div>
-      )}
-
       {/* Resultados transmisión (live durante envío, final cuando termina) */}
       {displayResult && (
         <div className="space-y-4">
+          {/* OPG1 — producto principal */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 px-1">
+              <div className="h-px flex-1 bg-amber-200" />
+              <span className="text-xs font-semibold text-amber-600 uppercase tracking-wider px-2">
+                Fase 2 · Producto principal
+              </span>
+              <div className="h-px flex-1 bg-amber-200" />
+            </div>
+            <OPGPanel
+              titulo="OPG1 — Productos filtrados"
+              num={displayResult.opg1Num}
+              result={displayResult.opg1 ?? { orden: PDOC, consumo: PDOC, entrega: PDOC }}
+              accent="bg-amber-50 text-amber-600 border-amber-200"
+              retrying={retrying}
+              activeDoc={activeDoc}
+              prefix="opg1"
+              onReintentarOrden={
+                tr && !tr.opg1.orden.exitoso
+                  ? () => transmitir(true) : undefined
+              }
+              onReintentarConsumo={
+                tr && !tr.opg1.consumo.exitoso && tr.opg1.orden.exitoso &&
+                (tr.opg2Num === 0 || tr.opg2.entrega.exitoso) &&
+                !tr.existenciaCheck
+                  ? () => transmitir(true) : undefined
+              }
+              onReintentarEntrega={
+                tr && !tr.opg1.entrega.exitoso && tr.opg1.consumo.exitoso
+                  ? () => transmitir(true) : undefined
+              }
+            />
+            {/* Revisión del consumo OPG1 — el SPG no se envía hasta confirmar */}
+            {tr?.existenciaCheck && (
+              <ConsumoOpg1Panel
+                items={tr.existenciaCheck.items}
+                valores={valoresConsumoOpg1}
+                onCambiar={(clave, valor) => setValoresConsumoOpg1((prev) => ({ ...prev, [clave]: valor }))}
+                onActualizar={() => transmitir(true)}
+                onConfirmar={(ajustes) => transmitir(true, ajustes)}
+                loading={retrying}
+              />
+            )}
+          </div>
+
           {/* OPG2 — subproductos PP */}
           {displayResult.opg2Num > 0 && (
             <div className="space-y-3">
@@ -1506,62 +1442,17 @@ export default function DesPreseDetailPage() {
                   loading={retrying}
                 />
               )}
-              {/* Panel de revisión de consumo OPG2 — pausa antes de enviar SPG */}
-              {pendingConsumoReview && (
-                <ConsumoOpg2ReviewPanel
-                  rows={pendingConsumoReview.fifoRows}
-                  opg2Num={pendingConsumoReview.opg2Num}
-                  onConfirmar={() => transmitir(true, pendingConsumoReview.fifoRows)}
-                  retrying={retrying}
-                />
-              )}
             </div>
           )}
 
-          {/* OPG1 — producto principal */}
-          <div className="space-y-3">
-            <div className="flex items-center gap-2 px-1">
-              <div className="h-px flex-1 bg-amber-200" />
-              <span className="text-xs font-semibold text-amber-600 uppercase tracking-wider px-2">
-                Fase 2 · Producto principal
-              </span>
-              <div className="h-px flex-1 bg-amber-200" />
-            </div>
-            <OPGPanel
-              titulo="OPG1 — Productos filtrados"
-              num={displayResult.opg1Num}
-              result={displayResult.opg1 ?? { orden: PDOC, consumo: PDOC, entrega: PDOC }}
-              accent="bg-amber-50 text-amber-600 border-amber-200"
-              retrying={retrying}
-              activeDoc={activeDoc}
-              prefix="opg1"
-              onReintentarOrden={
-                tr && !tr.opg1.orden.exitoso
-                  ? () => transmitir(true) : undefined
-              }
-              onReintentarConsumo={
-                tr && !tr.opg1.consumo.exitoso && tr.opg1.orden.exitoso &&
-                (tr.opg2Num === 0 || tr.opg2.entrega.exitoso) &&
-                !tr.existenciaCheck
-                  ? () => transmitir(true) : undefined
-              }
-              onReintentarEntrega={
-                tr && !tr.opg1.entrega.exitoso && tr.opg1.consumo.exitoso
-                  ? () => transmitir(true) : undefined
-              }
-            />
-            {/* Panel de existencias insuficientes — bloquea el SPG OPG1 */}
-            {tr?.existenciaCheck && !tr.existenciaCheck.suficiente && (
-              <ExistenciaCheckPanel
-                check={tr.existenciaCheck}
-                onReverificar={() => transmitir(true)}
-                loading={retrying}
-              />
-            )}
-          </div>
+        </div>
+      )}
 
-          {/* XMLs generados en la transmisión — solo al finalizar */}
-          {tr && <XmlsGenerados xmls={tr.xmls} opg1Num={tr.opg1Num} opg2Num={tr.opg2Num} xmlsPreview={xmlsPreview} />}
+      {/* Resultado lotes */}
+      {lotesResult && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+          <p className="text-sm font-semibold text-slate-700">Paso 1 — Registro de lotes</p>
+          <LotesResultPanel result={lotesResult} />
         </div>
       )}
 
@@ -1587,7 +1478,7 @@ export default function DesPreseDetailPage() {
       )}
 
       {/* Tabla Consumo */}
-      {(rowsConsumo.length > 0 || loading) && (
+      {!envioIniciado && (rowsConsumo.length > 0 || loading) && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           {/* Encabezado con contador de selección */}
           <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100 bg-slate-50 gap-3 flex-wrap">
@@ -1714,7 +1605,7 @@ export default function DesPreseDetailPage() {
       )}
 
       {/* Tabla de productos terminados */}
-      {(rows.length > 0 || loading) && (
+      {!envioIniciado && (rows.length > 0 || loading) && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="flex items-center px-5 py-3 border-b border-slate-100 bg-slate-50 gap-3">
             <div className="flex items-center gap-2">
@@ -1790,6 +1681,12 @@ export default function DesPreseDetailPage() {
           </div>
         </div>
       )}
+
+      {/* XMLs: solo para diagnóstico, por eso van al final */}
+      {xmlsPreview && !tr && (
+        <XmlsPreview xmlLotes={xmlsPreview.xmlLotes} xml1={xmlsPreview.xml1} />
+      )}
+      {tr && <XmlsGenerados xmls={tr.xmls} opg1Num={tr.opg1Num} opg2Num={tr.opg2Num} xmlsPreview={xmlsPreview} />}
     </div>
   );
 }
