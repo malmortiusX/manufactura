@@ -10,6 +10,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { leerLotesStream } from "@/lib/lotes-stream";
 
 interface ProductRow {
+  IDMVDCTO?: number;
   UNIDAD_PRODUCTO: string;
   BODEGA: string;
   UBICACION: string;
@@ -20,6 +21,14 @@ interface ProductRow {
   KIL: number;
   UND: number;
   PROMEDIO_PESO: number;
+  NRODCTO?: string;
+  TIPODCTO?: string;
+  ORIGEN?: string;
+}
+
+interface ConsumoRow {
+  CODIGO_PRODUCTO: string; LOTE_PRODUCTO: string; BODEGA: string;
+  UNIDAD_PRODUCTO: string; KIL: number; UND: number;
 }
 
 interface Filtro {
@@ -100,7 +109,9 @@ interface TransmitResult {
     xml3:              string;
     xmlLotesEpgOpg2:   string;
   };
-  existenciaCheck?: ExistenciaCheck;
+  existenciaCheck?:     ExistenciaCheck;
+  existenciaCheckOpg2?: ExistenciaCheck;
+  reviewConsumo?:       { fifoRows: ConsumoRow[] };
 }
 
 interface RowOpg1 {
@@ -505,16 +516,19 @@ function LotesResultPanel({ result }: { result: LoteCreacionResult }) {
   );
 }
 
-// ── Panel de verificación de existencias OPG1 ────────────────────────────
+// ── Panel de verificación de existencias (OPG1 u OPG2) ───────────────────
 function ExistenciaCheckPanel({
   check,
   onReverificar,
   loading,
+  opgLabel = "OPG1",
 }: {
   check:         ExistenciaCheck;
   onReverificar: () => void;
   loading:       boolean;
+  opgLabel?:     string;
 }) {
+  const hayLote       = check.items.some((i) => i.lote);
   const insuficientes = check.items.filter((i) => !i.suficiente).length;
   // Insuficientes primero, luego suficientes
   const itemsOrdenados = [
@@ -532,7 +546,7 @@ function ExistenciaCheckPanel({
               d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
           </svg>
           <span className="text-xs font-semibold text-red-700 uppercase tracking-wider">
-            Existencias insuficientes — Consumo OPG1
+            Existencias insuficientes — Consumo {opgLabel}
           </span>
           <span className="text-xs font-semibold bg-red-100 text-red-700 border border-red-200 px-2 py-0.5 rounded-full">
             {insuficientes} {insuficientes === 1 ? "producto" : "productos"} sin stock suficiente
@@ -557,7 +571,7 @@ function ExistenciaCheckPanel({
       {/* Cuerpo */}
       <div className="p-4 space-y-3">
         <p className="text-xs text-red-600">
-          El consumo de la OPG1 fue bloqueado porque uno o más productos no tienen existencia suficiente en el ERP.
+          El consumo de la {opgLabel} fue bloqueado porque uno o más productos no tienen existencia suficiente en el ERP.
           Ajuste las cantidades en el sistema y presione <strong>Re-verificar y continuar</strong>.
         </p>
         <div className="overflow-x-auto">
@@ -566,6 +580,9 @@ function ExistenciaCheckPanel({
               <tr className="border-b border-slate-200 bg-slate-50">
                 <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Bodega</th>
                 <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Referencia</th>
+                {hayLote && (
+                  <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Lote</th>
+                )}
                 <th className="text-right px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">A consumir</th>
                 <th className="text-right px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Disponible</th>
                 <th className="text-right px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Diferencia</th>
@@ -583,6 +600,11 @@ function ExistenciaCheckPanel({
                     <td className={`px-3 py-2 font-mono font-semibold ${item.suficiente ? "text-emerald-800" : "text-red-800"}`}>
                       {item.referencia}
                     </td>
+                    {hayLote && (
+                      <td className={`px-3 py-2 ${item.suficiente ? "text-emerald-700" : "text-red-600"}`}>
+                        {item.lote || <span className="italic text-slate-400">sin lote</span>}
+                      </td>
+                    )}
                     <td className="px-3 py-2 text-right tabular-nums text-slate-700 font-medium">
                       {fmtNum(item.aConsumir1)}
                     </td>
@@ -624,9 +646,83 @@ function ExistenciaCheckPanel({
   );
 }
 
+// ── Panel de revisión de consumo OPG2 ────────────────────────────────────
+function ConsumoOpg2ReviewPanel({
+  rows, opg2Num, onConfirmar, retrying,
+}: {
+  rows:        ConsumoRow[];
+  opg2Num:     number;
+  onConfirmar: () => void;
+  retrying:    boolean;
+}) {
+  const totalKil = rows.reduce((s, r) => s + Number(r.KIL), 0);
+  const totalUnd = rows.reduce((s, r) => s + Number(r.UND), 0);
+
+  return (
+    <div className="bg-white rounded-2xl border border-blue-200 shadow-sm overflow-hidden">
+      <div className="flex items-center justify-between px-5 py-3 border-b border-blue-100 bg-blue-50">
+        <div className="flex items-center gap-2">
+          <svg className="w-4 h-4 text-blue-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+          </svg>
+          <span className="text-xs font-semibold text-blue-700 uppercase tracking-wider">
+            Verificación de consumo OPG2 #{opg2Num}
+          </span>
+        </div>
+        <button
+          onClick={onConfirmar}
+          disabled={retrying}
+          className="flex items-center gap-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 px-3 py-1.5 rounded-lg transition-colors"
+        >
+          {retrying ? "Enviando…" : "Confirmar y continuar"}
+        </button>
+      </div>
+      <div className="p-4 space-y-3">
+        <p className="text-xs text-blue-700">
+          Revise los artículos y cantidades que se consumirán en la OPG2. Las órdenes de producción ya fueron enviadas al ERP.
+          Presione <strong>Confirmar y continuar</strong> para enviar el consumo (SPG).
+        </p>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50">
+                <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Código</th>
+                <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Lote</th>
+                <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Bodega</th>
+                <th className="text-left px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">U/M</th>
+                <th className="text-right px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Kilogramos</th>
+                <th className="text-right px-3 py-2 font-semibold text-slate-500 uppercase tracking-wide">Unidades</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.map((row, i) => (
+                <tr key={i} className="hover:bg-slate-50">
+                  <td className="px-3 py-2 font-mono text-slate-700">{row.CODIGO_PRODUCTO}</td>
+                  <td className="px-3 py-2 text-slate-600">{row.LOTE_PRODUCTO || <span className="italic text-slate-400">sin lote</span>}</td>
+                  <td className="px-3 py-2 text-slate-600">{row.BODEGA || "—"}</td>
+                  <td className="px-3 py-2 text-slate-600">{row.UNIDAD_PRODUCTO}</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-slate-700 font-medium">{fmtNum(Number(row.KIL))}</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-slate-700 font-medium">{fmtNum(Number(row.UND))}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-slate-200 bg-slate-50">
+                <td colSpan={4} className="px-3 py-2 text-xs font-semibold text-slate-500 uppercase">Total</td>
+                <td className="px-3 py-2 text-right font-bold text-slate-800 tabular-nums">{fmtNum(totalKil)}</td>
+                <td className="px-3 py-2 text-right font-bold text-slate-800 tabular-nums">{fmtNum(totalUnd)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Panel XML colapsable: preview antes de enviar ────────────────────────
 function XmlsPreview({ preview }: { preview: { xmlLotes: string; xml1: string } }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
       <button
@@ -715,6 +811,9 @@ export default function BeneficioDetailPage() {
   const [filtro, setFiltro]   = useState<Filtro | null>(null);
   const [rows, setRows]       = useState<ProductRow[]>([]);
   const [rowsOpg1, setRowsOpg1] = useState<RowOpg1[]>([]);
+  const [rowsConsumo, setRowsConsumo]               = useState<ProductRow[]>([]);
+  const [selectedConsumoIdx, setSelectedConsumoIdx] = useState<Set<number>>(new Set());
+  const [pendingConsumoReview, setPendingConsumoReview] = useState<{ fifoRows: ConsumoRow[] } | null>(null);
   const [bache, setBache]     = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState<string | null>(null);
@@ -738,6 +837,8 @@ export default function BeneficioDetailPage() {
 
     setBache(null);
     setRows([]);
+    setRowsConsumo([]);
+    setPendingConsumoReview(null);
     setRowsOpg1([]);
     setLoading(true);
     setError(null);
@@ -763,6 +864,8 @@ export default function BeneficioDetailPage() {
       setBache(bacheData);
       setRows(data.rows);
       setRowsOpg1(rowsOpg1Data);
+      setRowsConsumo(data.rowsConsumo ?? []);
+      setSelectedConsumoIdx(new Set());
 
       // ── Inicializar log al marcar el bache ────────────────────────────
       // El OpgLog se crea aquí con estados PENDIENTE, antes de transmitir.
@@ -802,6 +905,8 @@ export default function BeneficioDetailPage() {
 
     setBache(null);
     setRows([]);
+    setRowsConsumo([]);
+    setPendingConsumoReview(null);
     setRowsOpg1([]);
     setLoading(true);
     setError(null);
@@ -826,6 +931,9 @@ export default function BeneficioDetailPage() {
       setBache(bacheNum);
       setRows(data.rows);
       setRowsOpg1(rowsOpg1Data);
+      const consumoRows: ProductRow[] = data.rowsConsumo ?? [];
+      setRowsConsumo(consumoRows);
+      setSelectedConsumoIdx(new Set(consumoRows.map((_, i) => i)));
       setLogId1(data.logId1);
       setConsecOpg1(data.consecOpg1);
       setIsResumeMode(true);
@@ -897,14 +1005,26 @@ export default function BeneficioDetailPage() {
   const xmlLotes    = filtro ? buildXMLLotes(rows, fechaYMD(filtro.fecha)) : "";
   const xml1        = filtro ? buildXML1(filtro, rowsOpg1, consecOpg1, sinLoteSet) : "";
 
-  const transmitir = useCallback(async (esReintento = false) => {
+  const transmitir = useCallback(async (esReintento = false, confirmedConsumoOpg2?: ConsumoRow[]) => {
     if (!bache || !filtro) return;
-    if (esReintento) setRetrying(true);
-    else {
+
+    // Filas de consumo seleccionadas por el usuario
+    const rowsConsumoSeleccionadas = rowsConsumo.filter((_, i) => selectedConsumoIdx.has(i));
+
+    if (!esReintento && rowsConsumoSeleccionadas.length === 0) {
+      setTransmitError("Debe seleccionar al menos un registro de la tabla de consumo antes de transmitir.");
+      return;
+    }
+
+    if (esReintento) {
+      setRetrying(true);
+      setPendingConsumoReview(null);
+    } else {
       setTransmitting(true);
       setTransmitResult(null);
       setLotesResult(null);
       setLotesProgreso(null);
+      setPendingConsumoReview(null);
     }
     setTransmitError(null);
 
@@ -917,14 +1037,14 @@ export default function BeneficioDetailPage() {
         (filtro.productosSinLote ?? "").split(",").map((s) => s.trim()).filter(Boolean)
       );
       const uniqueLotes: ProductoLote[] = Array.from(
-        new Map(
-          rowsOpg1
+        new Map([
+          ...rowsOpg1
             .filter((r) => !sinLote.has(r.CODIGO_PRODUCTO.trim()))
             .map((r): [string, ProductoLote] => [
-              r.CODIGO_PRODUCTO.trim(),
+              `${r.CODIGO_PRODUCTO.trim()}|${loteJul}`,
               { codigo: r.CODIGO_PRODUCTO.trim(), lote: loteJul },
-            ])
-        ).values()
+            ]),
+        ]).values()
       );
 
       let xmlLotesEnviado = "// Todos los lotes ya existían — no se envió XML";
@@ -990,6 +1110,16 @@ export default function BeneficioDetailPage() {
         UND:             Number(r.UND),
       }));
 
+      const rowsConsumoParaXml = rowsConsumoSeleccionadas.map((r) => ({
+        IDMVDCTO:        r.IDMVDCTO,
+        CODIGO_PRODUCTO: r.CODIGO_PRODUCTO,
+        LOTE_PRODUCTO:   r.LOTE_PRODUCTO ?? "",
+        BODEGA:          r.BODEGA,
+        UNIDAD_PRODUCTO: r.UNIDAD_PRODUCTO,
+        KIL:             Number(r.KIL),
+        UND:             Number(r.UND),
+      }));
+
       const res  = await fetch(`/api/export-produccion/${id}/transmit-beneficio`, {
         method:  "POST",
         headers: { "Content-Type": "application/json" },
@@ -999,9 +1129,11 @@ export default function BeneficioDetailPage() {
           xml1:            xml1Final,
           lotesPorProducto,
           rows:            rowsParaXml3,
-          logId1:          logId1              ?? undefined,
-          logId2:          tr?.logId2          ?? undefined,
-          prevConsecOpg2:  (tr?.opg2Num ?? 0) > 0 ? tr!.opg2Num : undefined,
+          rowsConsumo:     rowsConsumoParaXml,
+          logId1:          logId1                  ?? undefined,
+          logId2:          transmitResult?.logId2  ?? undefined,
+          prevConsecOpg2:  (transmitResult?.opg2Num ?? 0) > 0 ? transmitResult!.opg2Num : undefined,
+          confirmedConsumoOpg2: confirmedConsumoOpg2 ?? undefined,
         }),
       });
       const text = await res.text();
@@ -1009,13 +1141,17 @@ export default function BeneficioDetailPage() {
       const data = JSON.parse(text);
       if (!res.ok) throw new Error(data.error ?? "Error al transmitir");
       setTransmitResult(data);
+      // El SPG de OPG2 queda en pausa hasta que el usuario revise y confirme las filas
+      if (data.reviewConsumo?.fifoRows?.length) {
+        setPendingConsumoReview({ fifoRows: data.reviewConsumo.fifoRows });
+      }
     } catch (err: unknown) {
       setTransmitError(err instanceof Error ? err.message : "Error desconocido");
     } finally {
       setTransmitting(false);
       setRetrying(false);
     }
-  }, [id, bache, filtro, rows, rowsOpg1, consecOpg1, logId1, transmitResult, isResumeMode]);
+  }, [id, bache, filtro, rows, rowsOpg1, rowsConsumo, selectedConsumoIdx, consecOpg1, logId1, transmitResult, isResumeMode]);
 
   const tr = transmitResult;
 
@@ -1242,7 +1378,8 @@ export default function BeneficioDetailPage() {
                     ? () => transmitir(true) : undefined
                 }
                 onReintentarConsumo={
-                  !tr.opg2.consumo.exitoso && tr.opg2.orden.exitoso
+                  !tr.opg2.consumo.exitoso && tr.opg2.orden.exitoso &&
+                  !tr.existenciaCheckOpg2 && !pendingConsumoReview
                     ? () => transmitir(true) : undefined
                 }
                 onReintentarEntrega={
@@ -1250,6 +1387,24 @@ export default function BeneficioDetailPage() {
                     ? () => transmitir(true) : undefined
                 }
               />
+              {/* Existencias insuficientes — bloquea el SPG OPG2 */}
+              {tr.existenciaCheckOpg2 && !tr.existenciaCheckOpg2.suficiente && (
+                <ExistenciaCheckPanel
+                  opgLabel="OPG2"
+                  check={tr.existenciaCheckOpg2}
+                  onReverificar={() => transmitir(true)}
+                  loading={retrying}
+                />
+              )}
+              {/* Revisión del consumo OPG2 — pausa antes de enviar el SPG */}
+              {pendingConsumoReview && (
+                <ConsumoOpg2ReviewPanel
+                  rows={pendingConsumoReview.fifoRows}
+                  opg2Num={tr.opg2Num}
+                  onConfirmar={() => transmitir(true, pendingConsumoReview.fifoRows)}
+                  retrying={retrying}
+                />
+              )}
             </div>
           )}
         </div>
@@ -1274,6 +1429,124 @@ export default function BeneficioDetailPage() {
           </div>
 
         </>
+      )}
+
+      {/* Tabla Consumo (OPG2) — el usuario selecciona qué se consume */}
+      {(rowsConsumo.length > 0 || loading) && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100 bg-slate-50 gap-3 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-orange-400 inline-block" />
+              <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
+                Consumo de Producción
+              </span>
+            </div>
+            {!loading && rowsConsumo.length > 0 && (
+              <span className="text-xs text-slate-500">
+                <span className="font-semibold text-orange-600">{selectedConsumoIdx.size}</span>
+                {" / "}
+                {rowsConsumo.length} seleccionados
+              </span>
+            )}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-100">
+                  <th className="px-4 py-3 w-10">
+                    {!loading && rowsConsumo.length > 0 && (
+                      <input
+                        type="checkbox"
+                        checked={selectedConsumoIdx.size === rowsConsumo.length && rowsConsumo.length > 0}
+                        onChange={(e) => {
+                          setSelectedConsumoIdx(
+                            e.target.checked ? new Set(rowsConsumo.map((_, i) => i)) : new Set()
+                          );
+                        }}
+                        className="w-4 h-4 rounded border-slate-300 text-orange-500 focus:ring-orange-400 cursor-pointer"
+                      />
+                    )}
+                  </th>
+                  <th className="text-left px-5 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Código</th>
+                  <th className="text-left px-5 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Descripción</th>
+                  <th className="text-left px-5 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Bodega</th>
+                  <th className="text-left px-5 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Lote</th>
+                  <th className="text-left px-5 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">U/M</th>
+                  <th className="text-right px-5 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Kilogramos</th>
+                  <th className="text-right px-5 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Unidades</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loading
+                  ? Array.from({ length: 3 }).map((_, i) => (
+                      <tr key={i} className="animate-pulse">
+                        {Array.from({ length: 8 }).map((__, j) => (
+                          <td key={j} className="px-5 py-4"><div className="h-4 bg-slate-100 rounded w-3/4" /></td>
+                        ))}
+                      </tr>
+                    ))
+                  : rowsConsumo.map((row, i) => {
+                      const isSelected = selectedConsumoIdx.has(i);
+                      const toggle = () =>
+                        setSelectedConsumoIdx((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(i)) next.delete(i); else next.add(i);
+                          return next;
+                        });
+                      return (
+                        <tr
+                          key={i}
+                          onClick={toggle}
+                          className={`cursor-pointer transition-colors ${
+                            isSelected ? "bg-orange-50 hover:bg-orange-100" : "hover:bg-slate-50"
+                          }`}
+                        >
+                          <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={toggle}
+                              className="w-4 h-4 rounded border-slate-300 text-orange-500 focus:ring-orange-400 cursor-pointer"
+                            />
+                          </td>
+                          <td className="px-5 py-3 font-mono text-xs text-slate-700">{row.CODIGO_PRODUCTO}</td>
+                          <td className="px-5 py-3 text-slate-800 font-medium max-w-[200px] truncate">{row.DESCRIPCION_PRODUCTO}</td>
+                          <td className="px-5 py-3 text-slate-600">{row.BODEGA || "—"}</td>
+                          <td className="px-5 py-3 text-slate-600">{row.LOTE_PRODUCTO || "—"}</td>
+                          <td className="px-5 py-3">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">
+                              {row.UNIDAD_PRODUCTO}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3 text-right text-slate-700 font-medium tabular-nums">{fmtNum(Number(row.KIL))}</td>
+                          <td className="px-5 py-3 text-right text-slate-700 font-medium tabular-nums">{fmtNum(Number(row.UND))}</td>
+                        </tr>
+                      );
+                    })}
+              </tbody>
+              {!loading && rowsConsumo.length > 0 && (
+                <tfoot>
+                  <tr className="border-t-2 border-slate-200 bg-slate-50">
+                    <td colSpan={6} className="px-5 py-3 text-xs font-semibold text-slate-500 uppercase">
+                      Total seleccionados
+                    </td>
+                    <td className="px-5 py-3 text-right font-bold text-slate-800 tabular-nums">
+                      {fmtNum(rowsConsumo.filter((_, i) => selectedConsumoIdx.has(i)).reduce((s, r) => s + Number(r.KIL), 0))}
+                    </td>
+                    <td className="px-5 py-3 text-right font-bold text-slate-800 tabular-nums">
+                      {fmtNum(rowsConsumo.filter((_, i) => selectedConsumoIdx.has(i)).reduce((s, r) => s + Number(r.UND), 0))}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+            {!loading && rowsConsumo.length === 0 && (
+              <div className="text-center py-8 text-slate-400">
+                <p className="text-sm">No se encontraron registros de consumo con los filtros configurados</p>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Tabla de productos */}

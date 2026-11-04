@@ -16,6 +16,7 @@ import {
   callSoap,
   queryComponentesOP,
   queryExistenciaLote,
+  queryInventarioRef,
   type DocResult,
   type ComponenteOP,
 } from "@/lib/erp-soap";
@@ -26,7 +27,7 @@ export type { ErpError, DocResult } from "@/lib/erp-soap";
 interface ExistenciaComparacion {
   bodegaId:    string;
   referencia:  string;
-  lote:        string;
+  lote:        string;   // vacío si el producto no maneja lote
   disponible1: number;
   disponible2: number;
   aConsumir1:  number;
@@ -47,9 +48,15 @@ function pQ(val: number, intLen: number, dec: number): string {
   return intPart.padStart(intLen, "0") + "." + decPart.padEnd(dec, "0");
 }
 
+function trimStart(str: string, char: string): string {
+  let i = 0;
+  while (i < str.length && str[i] === char) i++;
+  return str.slice(i);
+}
+
 // ── XML1b — Orden de Producción para PP (OPG2) ────────────────────────────
 // Mismo formato que OPG1 (tipo 850/851, clase_op=002).
-// Las líneas 851 son los PP00001/PP00002/PP00003 presentes en componentes de OPG1.
+// Las líneas 851 son los PP presentes en componentes de OPG1.
 interface PpItem { codigo: string; cantidad: number; unidad: string; lote: string; }
 
 function buildXML1b(
@@ -260,8 +267,75 @@ function buildXML2ConLotes(
   return [opening, encabezado, ...productLines, closing].join("\n");
 }
 
+// ── XML2Consumo — SPG OPG2 (consumo libre de los registros seleccionados) ───
+//   f470_id_bodega → bodegaItemPadre del filtro
+//   f470_id_lote   → lote de la fila (vacío si el producto no maneja lote)
+//   padreReferencia → primer PP de "Producto en proceso para OPG"
+function buildXML2Consumo(
+  centroOperacion:  string,
+  nombre:           string,
+  fecha:            string,
+  consecOpg:        number,
+  rows:             RowXml3[],
+  bodegaItemPadre:  string,
+  productoProceso:  string,
+  motivoConsumo:    string,
+  ccostoMovto:      string,
+  unNegocio:        string,
+): string {
+  const opening = "000000100000001001";
+
+  const encabezado =
+    pN(2,   7) + pN(450, 4) + pN(3, 2) + pN(1, 2) + pN(1, 3) + pN(1, 1) +
+    pA(centroOperacion, 3) +
+    pA("SCG",           3) +
+    pN(1,   8) +
+    pA(fecha,           8) +
+    pN(1,   1) + pN(0, 1) + pN(710, 3) +
+    pA("",  15) +
+    pA(nombre,        255) +
+    pA("01",  2) +
+    pA("",   15) +
+    pA("OPG", 3) +
+    pN(consecOpg, 8);
+
+  const productLines = rows.map((row, i) =>
+    pN(i + 3,  7) + pN(470, 4) + pN(0, 2) + pN(4, 2) + pN(1, 3) +
+    pA(centroOperacion,      3) +
+    pA("SCG",                3) +
+    pN(1,      8) +
+    pN(i + 1, 10) +
+    pN(0,      7) +
+    pA(productoProceso,     50) +
+    pA("",    20) + pA("",    20) + pA("",    20) +
+    pN(0,     10) +
+    pN(0,      7) +
+    pA(trimStart(row.CODIGO_PRODUCTO.trim(), "0"), 50) +
+    pA("",    20) + pA("",    20) + pA("",    20) +
+    pA(bodegaItemPadre,      5) +
+    pA("",    10) +
+    pA((row.LOTE_PRODUCTO ?? "").trim(), 15) +
+    pN(701,    3) +
+    pA(motivoConsumo,        2) +
+    pA(centroOperacion,      3) +
+    pA(unNegocio,           20) +
+    pA(ccostoMovto,         15) +
+    pA("",          15) +
+    pA((row.UNIDAD_PRODUCTO.trim() === "KG") ? "KIL" : row.UNIDAD_PRODUCTO.trim(), 4) +
+    pQ(Number(row.KIL), 15, 4) +
+    pQ(Number(row.UND), 15, 4) +
+    pA("",   255) +
+    pA("",  2000)
+  );
+
+  const closingNum = rows.length + 3;
+  const closing = pN(closingNum, 7) + "9999" + "00" + "01" + "001";
+  return [opening, encabezado, ...productLines, closing].join("\n");
+}
+
 // ── XML3 — Entrega de Producción EPG (tipo 450-01/470-02) ─────────────────
 interface RowXml3 {
+  IDMVDCTO?:       number;
   CODIGO_PRODUCTO: string;
   LOTE_PRODUCTO:   string;
   BODEGA:          string;
@@ -543,11 +617,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       lotesPorProducto: Record<string, string>;
       rows:             RowXml3[];
       logId1?:          number;
+      rowsConsumo?:     RowXml3[];   // registros de consumo OPG2 seleccionados por el usuario
       logId2?:          number;   // ID log OPG2 ya creado en intento previo
       prevConsecOpg2?:  number;   // consecutivo OPG2 ya asignado en intento previo
+      confirmedConsumoOpg2?: RowXml3[];   // filas FIFO ya revisadas y confirmadas por el usuario
     };
-    const { bache, consecOpg1, xml1, lotesPorProducto = {}, rows = [], logId1,
-            logId2: bodyLogId2, prevConsecOpg2 } = body;
+    const { bache, consecOpg1, xml1, lotesPorProducto = {}, rows = [], rowsConsumo = [], logId1,
+            logId2: bodyLogId2, prevConsecOpg2, confirmedConsumoOpg2 } = body;
 
     const ccostoConsumo    = filtro.ccostoConsumo?.trim()    ?? "";
     const ccostoEntrega    = filtro.ccostoEntrega?.trim()    ?? "";
@@ -616,8 +692,27 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       exitoso: true, printTipoError: -1, errores: [], respuestaRaw: respuesta ?? "",
     });
 
+    // ── Marcar en BD los registros de consumo seleccionados ───────────────
+    // Se usa IDMVDCTO (PK de Mvdcto) para marcar exactamente las filas
+    // seleccionadas, evitando marcar otras filas del mismo documento.
+    if (rowsConsumo.length > 0) {
+      const ids = rowsConsumo.map((r) => Number(r.IDMVDCTO)).filter((n) => n > 0);
+      if (ids.length > 0) {
+        await prisma.$executeRawUnsafe(`
+          UPDATE Mvdcto
+          SET    bache = ${Number(bache)}
+          WHERE  (bache = 0 OR bache IS NULL)
+            AND  IDMVDCTO IN (${ids.join(", ")})
+        `);
+      }
+    }
+
     // Resultado de verificación de existencias OPG1 (solo cuando son insuficientes)
     let existenciaCheck: { items: ExistenciaComparacion[]; suficiente: boolean } | null = null;
+    // Resultado de verificación de existencias OPG2 (solo cuando son insuficientes)
+    let existenciaCheckOpg2: { items: ExistenciaComparacion[]; suficiente: boolean } | null = null;
+    // Filas FIFO de OPG2 pendientes de revisión: el SPG no se envía hasta que el usuario confirme
+    let reviewFifoRows: RowXml3[] | null = null;
 
     // Resultados
     let ordenOpg1Result:   DocResult = PENDIENTE;
@@ -751,14 +846,105 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         if (ordenOpg2Result.exitoso) {
 
           // ── Paso 4: SPG OPG2 (saltar si ya fue enviado) ───────────────
+          // El consumo sale de los registros seleccionados por el usuario (SQL Server),
+          // no de la lista de materiales del ERP. Se verifica existencia en el ERP y se
+          // distribuye FIFO por lote; el usuario revisa las filas antes de enviar el SPG.
           if (log2State?.estadoConsumoProduccion === "ENVIADO") {
             consumoOpg2Result = skip(log2State.respuestaConsumoProduccion);
-          } else {
+          } else if (confirmedConsumoOpg2 && confirmedConsumoOpg2.length > 0) {
+            // El usuario ya revisó y confirmó — se usan las filas sin recalcular FIFO
             try {
-              const opg2Componentes = await queryComponentesOP(co, "OPG", consecOpg2);
-              xml2b = buildXML2(co, filtro.nombre, fecha, consecOpg2, opg2Componentes.filter((c) => c.cantidadPendiente1 > 0), [], [], filtro.motivoConsumo?.trim() ?? "", ccostoConsumo, unNegocioConsumo);
+              xml2b = buildXML2Consumo(
+                co, filtro.nombre, fecha, consecOpg2,
+                confirmedConsumoOpg2,
+                filtro.bodegaItemPadre?.trim() ?? "",
+                PP_CODIGOS[0] ?? "",
+                filtro.motivoConsumo?.trim() ?? "",
+                ccostoConsumo,
+                unNegocioConsumo,
+              );
               await prisma.opgLog.update({ where: { id: log2Id }, data: { xml2: xml2b } });
               consumoOpg2Result = await callSoap(xml2b);
+            } catch (e) { consumoOpg2Result = mkErr(e); }
+          } else if (rowsConsumo.length === 0) {
+            consumoOpg2Result = mkErr("No hay registros de consumo seleccionados para la OPG2");
+          } else {
+            try {
+              const bodegaConsulta = filtro.bodegaItemPadre?.trim() ?? "";
+              const r4 = (n: number) => Math.round(n * 10000) / 10000;
+
+              // A: sumar cantidades seleccionadas por referencia
+              const needByRef = new Map<string, { total1: number; total2: number }>();
+              for (const row of rowsConsumo) {
+                const ref  = row.CODIGO_PRODUCTO.trim();
+                const prev = needByRef.get(ref);
+                if (!prev) needByRef.set(ref, { total1: Number(row.KIL), total2: Number(row.UND) });
+                else { prev.total1 += Number(row.KIL); prev.total2 += Number(row.UND); }
+              }
+
+              // B: existencia por referencia con WS_FENIX_INVENTARIO_REF (bodega + referencia).
+              // El producto se consume en una sola posición, sin lote.
+              type LoteDisp = { lote: string; unidInv1: string; disponible1: number; disponible2: number };
+              const lotesByRef = new Map<string, LoteDisp[]>();
+              for (const ref of needByRef.keys()) {
+                const items = (await queryInventarioRef(bodegaConsulta, ref))
+                  .filter((it) => it.referencia.trim() === ref);
+                const disponible1 = items.reduce((s, it) => s + it.exist1, 0);
+                const disponible2 = items.reduce((s, it) => s + it.exist2, 0);
+                lotesByRef.set(ref, disponible1 > 0
+                  ? [{ lote: "", unidInv1: items[0]?.unidad1 ?? "", disponible1, disponible2 }]
+                  : []);
+              }
+
+              // C: verificar existencias — total disponible >= total a consumir
+              const itemsOpg2: ExistenciaComparacion[] = [];
+              let existenciasOpg2Ok = true;
+              for (const [ref, need] of needByRef.entries()) {
+                const lotes      = lotesByRef.get(ref) ?? [];
+                const totalDisp  = lotes.reduce((s, l) => s + l.disponible1, 0);
+                const suficiente = r4(totalDisp) >= r4(need.total1);
+                if (!suficiente) existenciasOpg2Ok = false;
+                if (lotes.length > 0) {
+                  for (const l of lotes) {
+                    itemsOpg2.push({
+                      bodegaId: bodegaConsulta, referencia: ref, lote: l.lote,
+                      disponible1: l.disponible1, disponible2: l.disponible2,
+                      aConsumir1: need.total1, suficiente,
+                    });
+                  }
+                } else {
+                  itemsOpg2.push({
+                    bodegaId: bodegaConsulta, referencia: ref, lote: "",
+                    disponible1: 0, disponible2: 0, aConsumir1: need.total1, suficiente: false,
+                  });
+                  existenciasOpg2Ok = false;
+                }
+              }
+
+              if (!existenciasOpg2Ok) {
+                existenciaCheckOpg2 = { items: itemsOpg2, suficiente: false };
+                // el SPG no se envía
+              } else {
+                // D: distribuir FIFO (lote más antiguo primero) y dejar el SPG en pausa para revisión
+                const fifoRows: RowXml3[] = [];
+                for (const [ref, need] of needByRef.entries()) {
+                  let rem1 = need.total1;
+                  let rem2 = need.total2;
+                  for (const l of lotesByRef.get(ref) ?? []) {
+                    if (rem1 <= 0.00001) break;
+                    if (l.disponible1 <= 0.00001) continue;
+                    const take1 = Math.min(l.disponible1, rem1);
+                    const take2 = Math.min(l.disponible2, rem2);
+                    fifoRows.push({
+                      CODIGO_PRODUCTO: ref, LOTE_PRODUCTO: l.lote, BODEGA: bodegaConsulta,
+                      UNIDAD_PRODUCTO: l.unidInv1, KIL: take1, UND: take2,
+                    });
+                    rem1 -= take1;
+                    rem2 -= take2;
+                  }
+                }
+                reviewFifoRows = fifoRows;
+              }
             } catch (e) { consumoOpg2Result = mkErr(e); }
           }
 
@@ -1050,8 +1236,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
 
     // ── Actualizar logs ────────────────────────────────────────────────────
-    const mkEstado = (r: DocResult, depOk: boolean): string =>
-      r.exitoso ? "ENVIADO" : (r.printTipoError === -1 && !depOk ? "PENDIENTE" : "ERROR");
+    // Un paso que nunca se envió (sin respuesta del ERP) queda PENDIENTE, no ERROR.
+    const mkEstado = (r: DocResult, depOk: boolean): string => {
+      if (r.exitoso) return "ENVIADO";
+      if (r.printTipoError === -1 && (r.respuestaRaw ?? "") === "") return "PENDIENTE";
+      return depOk ? "ERROR" : "PENDIENTE";
+    };
 
     await prisma.opgLog.update({
       where: { id: log1Id },
@@ -1109,7 +1299,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         entrega: toDocResult(entregaOpg2Result,  consumoOpg2Result.exitoso),
       },
       xmls: { xml1b, xml2b, xml3b, xml2, xml3, xmlLotesEpgOpg2 },
-      existenciaCheck: existenciaCheck ?? undefined,
+      existenciaCheck:     existenciaCheck     ?? undefined,
+      existenciaCheckOpg2: existenciaCheckOpg2 ?? undefined,
+      reviewConsumo:       reviewFifoRows ? { fifoRows: reviewFifoRows } : undefined,
     });
   } catch (err) {
     console.error("[POST /api/export-produccion/[id]/transmit-beneficio]", err);

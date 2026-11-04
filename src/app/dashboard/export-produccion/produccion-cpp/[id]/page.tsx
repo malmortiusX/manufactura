@@ -1230,8 +1230,12 @@ export default function DesPreseDetailPage() {
           rows:                 rowsParaXml3,
           rowsConsumo:          rowsConsumoParaXml,
           logId1:               logId1              ?? undefined,
-          logId2:               transmitResult?.logId2          ?? undefined,
-          prevConsecOpg2:       (transmitResult?.opg2Num ?? 0) > 0 ? transmitResult!.opg2Num : undefined,
+          // Tras la primera pasada transmitResult es null; al confirmar la revisión se
+          // reutiliza la OPG2 que quedó en pausa para no crear una nueva.
+          logId2:               transmitResult?.logId2 ?? pendingConsumoReview?.logId2 ?? undefined,
+          prevConsecOpg2:       (transmitResult?.opg2Num ?? pendingConsumoReview?.opg2Num ?? 0) > 0
+                                  ? (transmitResult?.opg2Num ?? pendingConsumoReview?.opg2Num)
+                                  : undefined,
           confirmedConsumoOpg2: confirmedConsumoOpg2 ?? undefined,
         }),
       });
@@ -1283,7 +1287,7 @@ export default function DesPreseDetailPage() {
       setTransmitting(false);
       setRetrying(false);
     }
-  }, [id, bache, filtro, rows, rowsConsumo, rowsOpg1, selectedConsumoIdx, consecOpg1, logId1, transmitResult, isResumeMode, setPendingConsumoReview]);
+  }, [id, bache, filtro, rows, rowsConsumo, rowsOpg1, selectedConsumoIdx, consecOpg1, logId1, transmitResult, isResumeMode, pendingConsumoReview, setPendingConsumoReview]);
 
   const tr = transmitResult;
 
