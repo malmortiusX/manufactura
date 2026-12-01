@@ -1,148 +1,400 @@
 "use client";
 // src/app/dashboard/page.tsx
+// Tablero de la operación de OPG: estado de los baches, baches que requieren atención,
+// actividad por día y desmarques. Lee solo OpgLog/BacheDesmarque/LoteCreado (no el ERP).
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from "recharts";
+import { agruparBaches, enlaceBache, type Bache, type LogDashboard } from "@/lib/dashboard-baches";
 
-const chartData = [
-  { mes: "Ene", valor: 4200 }, { mes: "Feb", valor: 3800 }, { mes: "Mar", valor: 5100 },
-  { mes: "Abr", valor: 4700 }, { mes: "May", valor: 5300 }, { mes: "Jun", valor: 6200 },
-  { mes: "Jul", valor: 5800 }, { mes: "Ago", valor: 6800 }, { mes: "Sep", valor: 7200 },
-  { mes: "Oct", valor: 6900 }, { mes: "Nov", valor: 7800 }, { mes: "Dic", valor: 8500 },
+// Orden fijo de módulos: cada módulo conserva su color aunque cambie el periodo
+const MODULOS: { key: string; label: string; color: string }[] = [
+  { key: "produccion-cpp",    label: "Con Prod. en Proceso", color: "#2a78d6" },
+  { key: "beneficio",         label: "Beneficio",            color: "#eb6834" },
+  { key: "produccion-spp",    label: "Sin Prod. en Proceso", color: "#1baf7a" },
+  { key: "entrada-desprese",  label: "Entrada Desprese",     color: "#eda100" },
+  { key: "salida-desprese",   label: "Salida Desprese",      color: "#e87ba4" },
+  { key: "entrada-beneficio", label: "Entrada Beneficio",    color: "#008300" },
+  { key: "salida-beneficio",  label: "Salida Beneficio",     color: "#6250d6" },
 ];
+const labelModulo = (key: string) => MODULOS.find((m) => m.key === key)?.label ?? (key || "Sin módulo");
 
-const stats = [
-  {
-    label: "Empleados activos",
-    value: "248",
-    change: "+12%",
-    positive: true,
-    icon: (
-      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-      </svg>
-    ),
-    color: "text-primary-500",
-    bg: "bg-primary-50",
-  },
-  {
-    label: "Usuarios del sistema",
-    value: "34",
-    change: "+3",
-    positive: true,
-    icon: (
-      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-      </svg>
-    ),
-    color: "text-secondary-500",
-    bg: "bg-secondary-50",
-  },
-  {
-    label: "Departamentos",
-    value: "12",
-    change: "Sin cambios",
-    positive: null,
-    icon: (
-      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-      </svg>
-    ),
-    color: "text-emerald-500",
-    bg: "bg-emerald-50",
-  },
-  {
-    label: "Registros este mes",
-    value: "1,284",
-    change: "+8.2%",
-    positive: true,
-    icon: (
-      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-      </svg>
-    ),
-    color: "text-amber-500",
-    bg: "bg-amber-50",
-  },
-];
+// Colores de estado reservados; siempre van con ícono y texto
+const ESTADOS = {
+  completo:   { label: "Completo",   text: "text-emerald-700", bg: "bg-emerald-50", border: "border-emerald-200", dot: "#0ca30c" },
+  error:      { label: "Con error",  text: "text-red-700",     bg: "bg-red-50",     border: "border-red-200",     dot: "#d03b3b" },
+  pendiente:  { label: "Pendiente",  text: "text-amber-800",   bg: "bg-amber-50",   border: "border-amber-200",   dot: "#fab219" },
+  desmarcado: { label: "Desmarcado", text: "text-slate-600",   bg: "bg-slate-50",   border: "border-slate-200",   dot: "#94a3b8" },
+  "sin-transmitir": { label: "Sin transmitir", text: "text-slate-600", bg: "bg-slate-100", border: "border-slate-200", dot: "#64748b" },
+} as const;
 
-const recentActivity = [
-  { user: "Carlos Medina", action: "Creó nuevo empleado", time: "Hace 5 min", avatar: "CM" },
-  { user: "Sandra Ospina", action: "Actualizó reporte mensual", time: "Hace 23 min", avatar: "SO" },
-  { user: "Andrés Vargas", action: "Configuró permisos de usuario", time: "Hace 1 hora", avatar: "AV" },
-  { user: "Luisa Ríos", action: "Exportó inventario", time: "Hace 2 horas", avatar: "LR" },
-  { user: "Jhon Ramírez", action: "Sincronizó datos de báscula", time: "Hace 3 horas", avatar: "JR" },
-];
+const DIA_MS = 86_400_000;
+const PENDIENTE_ALERTA_MS = DIA_MS;   // un pendiente sin movimiento por más de un día requiere atención
+
+interface Desmarque {
+  id: number; numeroBache: string; observacion: string;
+  usuarioNombre: string | null; usuarioEmail: string; rowsAfectados: number; createdAt: string;
+  log: { filtro: { nombre: string; modulo: string | null } | null } | null;
+}
+
+interface DatosDashboard {
+  generado:     string;
+  logs:         LogDashboard[];
+  desmarques:   Desmarque[];
+  lotesCreados: { hoy: number; dias7: number; dias30: number };
+}
+
+function inicioDelDia(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function fmtFecha(d: Date): string {
+  return d.toLocaleString("es-CO", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+function hace(d: Date, ahora: Date): string {
+  const min = Math.round((ahora.getTime() - d.getTime()) / 60_000);
+  if (min < 60)   return `hace ${Math.max(min, 1)} min`;
+  const h = Math.round(min / 60);
+  if (h < 48)     return `hace ${h} h`;
+  return `hace ${Math.round(h / 24)} días`;
+}
+
+function IconoEstado({ estado, className = "w-3.5 h-3.5" }: { estado: Bache["estado"]; className?: string }) {
+  const d =
+    estado === "completo"   ? "M5 13l4 4L19 7" :
+    estado === "error"      ? "M6 18L18 6M6 6l12 12" :
+    estado === "pendiente"  ? "M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" :
+    estado === "sin-transmitir" ? "M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" :
+                              "M18 12H6";
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d={d} />
+    </svg>
+  );
+}
+
+function EstadoChip({ estado }: { estado: Bache["estado"] }) {
+  const e = ESTADOS[estado];
+  return (
+    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border ${e.bg} ${e.text} ${e.border}`}>
+      <IconoEstado estado={estado} className="w-3 h-3" />
+      {e.label}
+    </span>
+  );
+}
+
+function Tarjeta({ titulo, valor, detalle, estado }: {
+  titulo: string; valor: number | string; detalle?: string; estado?: Bache["estado"];
+}) {
+  const e = estado ? ESTADOS[estado] : null;
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+      <div className="flex items-center gap-2">
+        {e && (
+          <span className={`inline-flex items-center justify-center w-6 h-6 rounded-full ${e.bg} ${e.text}`}>
+            <IconoEstado estado={estado!} />
+          </span>
+        )}
+        <p className="text-sm text-slate-500">{titulo}</p>
+      </div>
+      <p className="text-3xl font-bold text-slate-800 mt-2 tabular-nums">{valor}</p>
+      {detalle && <p className="text-xs text-slate-400 mt-1">{detalle}</p>}
+    </div>
+  );
+}
 
 export default function DashboardPage() {
+  const [datos,   setDatos]   = useState<DatosDashboard | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error,   setError]   = useState<string | null>(null);
+  const [dias,    setDias]    = useState<7 | 30>(7);
+  const [verTabla, setVerTabla] = useState(false);
+
+  const cargar = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const qs  = new URLSearchParams({ hoy: inicioDelDia(new Date()).toISOString() });
+      const res = await fetch(`/api/dashboard?${qs}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Error al cargar el tablero");
+      setDatos(data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Error desconocido");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { cargar(); }, [cargar]);
+
+  const ahora  = useMemo(() => (datos ? new Date(datos.generado) : new Date()), [datos]);
+  const baches = useMemo(() => (datos ? agruparBaches(datos.logs) : []), [datos]);
+
+  const desdePeriodo = inicioDelDia(new Date(ahora.getTime() - (dias - 1) * DIA_MS));
+  const cargados     = baches.filter((b) => b.creado >= desdePeriodo);
+  // Los baches cargados que nunca se transmitieron no cuentan como operación: se muestran aparte
+  const enPeriodo    = cargados.filter((b) => b.estado !== "sin-transmitir");
+  const sinTransmitir = cargados.length - enPeriodo.length;
+  const hoy          = enPeriodo.filter((b) => b.creado >= inicioDelDia(ahora)).length;
+  const contar       = (estado: Bache["estado"]) => enPeriodo.filter((b) => b.estado === estado).length;
+  const intentosProm = enPeriodo.length
+    ? enPeriodo.reduce((s, b) => s + b.intentos, 0) / enPeriodo.length
+    : 0;
+  const lotes = datos ? (dias === 7 ? datos.lotesCreados.dias7 : datos.lotesCreados.dias30) : 0;
+
+  // Requieren atención (últimos 30 días): con error, o pendientes sin movimiento por más de un día
+  const atencion = baches
+    .filter((b) => b.estado === "error" ||
+      (b.estado === "pendiente" && ahora.getTime() - b.actualizado.getTime() > PENDIENTE_ALERTA_MS))
+    .sort((a, b) => a.actualizado.getTime() - b.actualizado.getTime());
+
+  const recientes = baches.filter((b) => b.estado !== "sin-transmitir").sort((a, b) => b.actualizado.getTime() - a.actualizado.getTime()).slice(0, 8);
+
+  // Baches por día y módulo, incluidos los días sin actividad
+  const modulosPresentes = MODULOS.filter((m) => enPeriodo.some((b) => b.modulo === m.key));
+  const otros = enPeriodo.some((b) => !MODULOS.some((m) => m.key === b.modulo));
+  const series = otros ? [...modulosPresentes, { key: "otros", label: "Otros", color: "#94a3b8" }] : modulosPresentes;
+  const porDia = Array.from({ length: dias }, (_, i) => {
+    const inicio = new Date(desdePeriodo.getTime() + i * DIA_MS);
+    const fin    = new Date(inicio.getTime() + DIA_MS);
+    const delDia = enPeriodo.filter((b) => b.creado >= inicio && b.creado < fin);
+    const fila: Record<string, string | number> = {
+      dia: inicio.toLocaleDateString("es-CO", { day: "2-digit", month: "2-digit" }),
+      total: delDia.length,
+    };
+    for (const s of series) {
+      fila[s.key] = delDia.filter((b) =>
+        s.key === "otros" ? !MODULOS.some((m) => m.key === b.modulo) : b.modulo === s.key).length;
+    }
+    return fila;
+  });
+
   return (
     <div className="space-y-6">
-      {/* Stats grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-        {stats.map((stat) => (
-          <div key={stat.label} className="bg-white rounded-2xl border border-slate-200 p-5 flex items-start gap-4 shadow-sm">
-            <div className={`${stat.bg} ${stat.color} p-3 rounded-xl flex-shrink-0`}>
-              {stat.icon}
-            </div>
-            <div className="min-w-0">
-              <p className="text-2xl font-bold text-slate-800">{stat.value}</p>
-              <p className="text-sm text-slate-500 mt-0.5 truncate">{stat.label}</p>
-              <span className={`text-xs font-medium mt-1 inline-block ${stat.positive === true ? "text-emerald-600" : stat.positive === false ? "text-red-500" : "text-slate-400"}`}>
-                {stat.change}
-              </span>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Chart + Activity */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-        {/* Area Chart */}
-        <div className="xl:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-          <div className="flex items-center justify-between mb-6">
-            <div>
-              <h2 className="text-base font-semibold text-slate-800">Actividad anual</h2>
-              <p className="text-sm text-slate-400">Registros procesados por mes</p>
-            </div>
-            <span className="text-xs font-medium bg-primary-50 text-primary-600 px-3 py-1 rounded-full">2025</span>
-          </div>
-          <ResponsiveContainer width="100%" height={240}>
-            <AreaChart data={chartData} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
-              <defs>
-                <linearGradient id="colorValor" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#f89520" stopOpacity={0.15} />
-                  <stop offset="95%" stopColor="#f89520" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-              <XAxis dataKey="mes" tick={{ fontSize: 12, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 12, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-              <Tooltip
-                contentStyle={{ background: "#1e2a3b", border: "none", borderRadius: "10px", color: "#fff", fontSize: "13px" }}
-                cursor={{ stroke: "#f89520", strokeWidth: 1, strokeDasharray: "4 4" }}
-              />
-              <Area type="monotone" dataKey="valor" stroke="#f89520" strokeWidth={2.5} fill="url(#colorValor)" dot={false} activeDot={{ r: 5, fill: "#f89520" }} />
-            </AreaChart>
-          </ResponsiveContainer>
+      {/* Encabezado y periodo */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold text-slate-800">Operación de órdenes de producción</h2>
+          <p className="text-sm text-slate-500">
+            {datos ? `Actualizado ${fmtFecha(ahora)}` : "Cargando…"}
+          </p>
         </div>
-
-        {/* Activity Feed */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-          <h2 className="text-base font-semibold text-slate-800 mb-5">Actividad reciente</h2>
-          <div className="space-y-4">
-            {recentActivity.map((item, i) => (
-              <div key={i} className="flex items-start gap-3">
-                <div className="w-8 h-8 rounded-full bg-primary-500 flex items-center justify-center text-white text-xs font-semibold flex-shrink-0">
-                  {item.avatar}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-slate-700 truncate">{item.user}</p>
-                  <p className="text-xs text-slate-400 truncate">{item.action}</p>
-                  <p className="text-xs text-slate-300 mt-0.5">{item.time}</p>
-                </div>
-              </div>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5" role="group" aria-label="Periodo">
+            {([7, 30] as const).map((d) => (
+              <button
+                key={d}
+                onClick={() => setDias(d)}
+                aria-pressed={dias === d}
+                className={`text-sm px-3 py-1.5 rounded-md transition-colors ${
+                  dias === d ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                Últimos {d} días
+              </button>
             ))}
           </div>
+          <button
+            onClick={cargar}
+            disabled={loading}
+            className="text-sm border border-slate-200 bg-white text-slate-600 px-3 py-1.5 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+          >
+            {loading ? "Actualizando…" : "Actualizar"}
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-xl">{error}</div>
+      )}
+
+      {/* Tarjetas */}
+      <div className={`grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-4 ${loading && !datos ? "animate-pulse" : ""}`}>
+        <Tarjeta titulo="Baches transmitidos" valor={enPeriodo.length} detalle={`${hoy} hoy`} />
+        <Tarjeta titulo="Completos"  valor={contar("completo")}  estado="completo" />
+        <Tarjeta titulo="Con error"  valor={contar("error")}     estado="error" />
+        <Tarjeta titulo="Pendientes" valor={contar("pendiente")} estado="pendiente"
+          detalle="En pausa o sin terminar" />
+        <Tarjeta titulo="Sin transmitir" valor={sinTransmitir} estado="sin-transmitir"
+          detalle="Cargados sin enviar; sus registros quedan marcados" />
+        <Tarjeta titulo="Intentos promedio" valor={intentosProm.toLocaleString("es-CO", { maximumFractionDigits: 1 })}
+          detalle="Envíos por bache" />
+        <Tarjeta titulo="Lotes creados en ERP" valor={lotes}
+          detalle={datos ? `${datos.lotesCreados.hoy} hoy` : undefined} />
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+        {/* Gráfica */}
+        <div className="xl:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+          <div className="flex items-start justify-between gap-3 mb-4">
+            <div>
+              <h3 className="text-base font-semibold text-slate-800">Baches por día</h3>
+              <p className="text-sm text-slate-400">Por módulo, últimos {dias} días</p>
+            </div>
+            <button
+              onClick={() => setVerTabla((v) => !v)}
+              className="text-xs font-medium text-slate-500 hover:text-slate-700 underline"
+            >
+              {verTabla ? "Ver gráfica" : "Ver como tabla"}
+            </button>
+          </div>
+
+          {series.length === 0 ? (
+            <p className="text-sm text-slate-400 py-16 text-center">No hay baches en este periodo</p>
+          ) : verTabla ? (
+            <div className="overflow-x-auto max-h-72">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50">
+                    <th className="text-left px-3 py-2 font-semibold text-slate-500">Día</th>
+                    {series.map((s) => (
+                      <th key={s.key} className="text-right px-3 py-2 font-semibold text-slate-500">{s.label}</th>
+                    ))}
+                    <th className="text-right px-3 py-2 font-semibold text-slate-500">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {porDia.map((f) => (
+                    <tr key={String(f.dia)}>
+                      <td className="px-3 py-1.5 text-slate-600">{f.dia}</td>
+                      {series.map((s) => (
+                        <td key={s.key} className="px-3 py-1.5 text-right tabular-nums text-slate-700">{f[s.key]}</td>
+                      ))}
+                      <td className="px-3 py-1.5 text-right tabular-nums font-semibold text-slate-800">{f.total}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height={260}>
+              <BarChart data={porDia} margin={{ top: 4, right: 0, left: -24, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                <XAxis dataKey="dia" tick={{ fontSize: 11, fill: "#64748b" }} axisLine={false} tickLine={false}
+                  interval={dias === 30 ? 4 : 0} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#64748b" }} axisLine={false} tickLine={false} />
+                <Tooltip
+                  cursor={{ fill: "#f1f5f9" }}
+                  contentStyle={{ background: "#1e2a3b", border: "none", borderRadius: "10px", color: "#fff", fontSize: "12px" }}
+                  itemStyle={{ color: "#fff" }}
+                  labelStyle={{ color: "#cbd5e1" }}
+                />
+                <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: "12px", color: "#475569" }} />
+                {series.map((s, i) => (
+                  <Bar key={s.key} dataKey={s.key} name={s.label} stackId="baches" fill={s.color}
+                    stroke="#ffffff" strokeWidth={2} maxBarSize={28}
+                    radius={i === series.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]} />
+                ))}
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </div>
+
+        {/* Requieren atención */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+          <h3 className="text-base font-semibold text-slate-800">Requieren atención</h3>
+          <p className="text-sm text-slate-400 mb-4">Con error, o pendientes por más de un día</p>
+          {atencion.length === 0 ? (
+            <p className="text-sm text-slate-400 py-8 text-center">Nada pendiente en los últimos 30 días</p>
+          ) : (
+            <ul className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              {atencion.map((b) => (
+                <li key={b.clave}>
+                  <Link
+                    href={enlaceBache(b)}
+                    className="block rounded-xl border border-slate-200 px-3 py-2.5 hover:bg-slate-50 transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-slate-700">Bache {b.numeroBache}</span>
+                      <EstadoChip estado={b.estado} />
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5 truncate">{labelModulo(b.modulo)} · {b.filtro}</p>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      {b.paso ?? "—"} · {hace(b.actualizado, ahora)}
+                    </p>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+        {/* Actividad reciente */}
+        <div className="xl:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="px-6 pt-6 pb-3">
+            <h3 className="text-base font-semibold text-slate-800">Actividad reciente</h3>
+          </div>
+          {recientes.length === 0 ? (
+            <p className="text-sm text-slate-400 pb-8 text-center">Sin actividad en los últimos 30 días</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-y border-slate-100 bg-slate-50">
+                    <th className="text-left px-6 py-2 text-xs font-semibold text-slate-500 uppercase tracking-wide">Bache</th>
+                    <th className="text-left px-3 py-2 text-xs font-semibold text-slate-500 uppercase tracking-wide">Módulo / filtro</th>
+                    <th className="text-left px-3 py-2 text-xs font-semibold text-slate-500 uppercase tracking-wide">OPG</th>
+                    <th className="text-left px-3 py-2 text-xs font-semibold text-slate-500 uppercase tracking-wide">Estado</th>
+                    <th className="text-right px-6 py-2 text-xs font-semibold text-slate-500 uppercase tracking-wide">Último movimiento</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {recientes.map((b) => (
+                    <tr key={b.clave} className="hover:bg-slate-50">
+                      <td className="px-6 py-2.5">
+                        <Link href={enlaceBache(b)} className="font-mono font-semibold text-slate-700 hover:underline">
+                          {b.numeroBache}
+                        </Link>
+                      </td>
+                      <td className="px-3 py-2.5 max-w-[240px]">
+                        <p className="text-slate-700 truncate">{labelModulo(b.modulo)}</p>
+                        <p className="text-xs text-slate-400 truncate">{b.filtro}</p>
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-xs text-slate-600">
+                        {b.opg1}{b.opg2 ? ` / ${b.opg2}` : ""}
+                      </td>
+                      <td className="px-3 py-2.5"><EstadoChip estado={b.estado} /></td>
+                      <td className="px-6 py-2.5 text-right text-xs text-slate-500 whitespace-nowrap">
+                        {fmtFecha(b.actualizado)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Desmarques recientes */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+          <h3 className="text-base font-semibold text-slate-800 mb-4">Desmarques recientes</h3>
+          {!datos || datos.desmarques.length === 0 ? (
+            <p className="text-sm text-slate-400 py-8 text-center">Sin desmarques</p>
+          ) : (
+            <ul className="space-y-3">
+              {datos.desmarques.map((d) => (
+                <li key={d.id} className="border-b border-slate-100 last:border-0 pb-3 last:pb-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-slate-700">Bache {d.numeroBache}</span>
+                    <span className="text-xs text-slate-400">{hace(new Date(d.createdAt), ahora)}</span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5 truncate">
+                    {d.log?.filtro ? `${labelModulo(d.log.filtro.modulo ?? "")} · ${d.log.filtro.nombre}` : "Filtro eliminado"}
+                  </p>
+                  <p className="text-xs text-slate-600 mt-1 line-clamp-2">{d.observacion}</p>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {d.usuarioNombre || d.usuarioEmail} · {d.rowsAfectados} registro(s)
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     </div>
