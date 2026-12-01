@@ -168,6 +168,13 @@ function DesmarcarModal({ log, onConfirm, onCancel }: DesmarcarModalProps) {
   );
 }
 
+// Fecha local en formato YYYY-MM-DD (para los inputs de tipo date)
+function fechaLocal(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const DIAS_POR_DEFECTO = 30;
+
 // ── Componente principal ──────────────────────────────────────────────────────
 export default function HistorialBachesPage() {
   const [logs,    setLogs]    = useState<OpgLogRow[]>([]);
@@ -180,6 +187,8 @@ export default function HistorialBachesPage() {
   const [search,      setSearch]      = useState("");
   const [modulo,      setModulo]      = useState("");
   const [draftSearch, setDraftSearch] = useState("");
+  const [desde,       setDesde]       = useState(() => fechaLocal(new Date(Date.now() - DIAS_POR_DEFECTO * 86_400_000)));
+  const [hasta,       setHasta]       = useState(() => fechaLocal(new Date()));
 
   // Estado por fila: "" | "loading" | "ok" | "error"
   const [rowAction, setRowAction] = useState<Record<number, string>>({});
@@ -189,11 +198,14 @@ export default function HistorialBachesPage() {
   const [modalLog, setModalLog] = useState<OpgLogRow | null>(null);
 
   // ── Carga ────────────────────────────────────────────────────────────────────
-  const fetchLogs = useCallback(async (p: number, s: string, m: string) => {
+  const fetchLogs = useCallback(async (p: number, s: string, m: string, d: string, h: string) => {
     setLoading(true);
     setError(null);
     try {
+      // Rango en hora local: desde las 00:00 del día inicial hasta el final del día final
       const qs  = new URLSearchParams({ page: String(p), search: s, modulo: m });
+      if (d) qs.set("desde", new Date(`${d}T00:00:00`).toISOString());
+      if (h) qs.set("hasta", new Date(`${h}T23:59:59.999`).toISOString());
       const res  = await fetch(`/api/export-produccion/historial-baches?${qs}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Error al cargar");
@@ -206,7 +218,7 @@ export default function HistorialBachesPage() {
     }
   }, []);
 
-  useEffect(() => { fetchLogs(page, search, modulo); }, [fetchLogs, page, search, modulo]);
+  useEffect(() => { fetchLogs(page, search, modulo, desde, hasta); }, [fetchLogs, page, search, modulo, desde, hasta]);
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();
@@ -217,6 +229,16 @@ export default function HistorialBachesPage() {
   function handleModulo(m: string) {
     setPage(1);
     setModulo(m);
+  }
+
+  function handleDesde(d: string) {
+    setPage(1);
+    setDesde(d);
+  }
+
+  function handleHasta(h: string) {
+    setPage(1);
+    setHasta(h);
   }
 
   // ── Desmarcar ────────────────────────────────────────────────────────────────
@@ -268,11 +290,35 @@ export default function HistorialBachesPage() {
             <div>
               <h2 className="text-lg font-semibold text-slate-800">Historial de baches</h2>
               <p className="text-sm text-slate-500 mt-0.5">
-                {total} registro{total !== 1 ? "s" : ""} en total
+                {total} registro{total !== 1 ? "s" : ""} en el rango de fechas
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {/* Filtro de fechas */}
+              <div className="flex items-center gap-1.5">
+                <label className="text-xs text-slate-500" htmlFor="historial-desde">Desde</label>
+                <input
+                  id="historial-desde"
+                  type="date"
+                  value={desde}
+                  max={hasta || undefined}
+                  onChange={e => handleDesde(e.target.value)}
+                  className="text-sm border border-slate-200 rounded-lg px-2 py-2 bg-white text-slate-700
+                             focus:outline-none focus:ring-2 focus:ring-slate-300"
+                />
+                <label className="text-xs text-slate-500" htmlFor="historial-hasta">Hasta</label>
+                <input
+                  id="historial-hasta"
+                  type="date"
+                  value={hasta}
+                  min={desde || undefined}
+                  onChange={e => handleHasta(e.target.value)}
+                  className="text-sm border border-slate-200 rounded-lg px-2 py-2 bg-white text-slate-700
+                             focus:outline-none focus:ring-2 focus:ring-slate-300"
+                />
+              </div>
+
               {/* Filtro módulo */}
               <select
                 value={modulo}
@@ -306,7 +352,7 @@ export default function HistorialBachesPage() {
 
               {/* Refresh */}
               <button
-                onClick={() => fetchLogs(page, search, modulo)}
+                onClick={() => fetchLogs(page, search, modulo, desde, hasta)}
                 disabled={loading}
                 className="text-sm border border-slate-200 text-slate-600 px-3 py-2 rounded-lg
                            hover:bg-slate-50 transition-colors disabled:opacity-50"
