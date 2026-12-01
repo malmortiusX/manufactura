@@ -145,22 +145,6 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
-
-      {/* Quick start note */}
-      <div className="bg-blue-50 border border-blue-200 rounded-2xl p-5 flex gap-4 items-start">
-        <div className="text-primary-500 flex-shrink-0 mt-0.5">
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-        </div>
-        <div>
-          <p className="text-sm font-semibold text-primary-800">Template listo para conectar a SQL Server</p>
-          <p className="text-xs text-primary-600 mt-1">
-            Configura tu <code className="bg-primary-100 px-1 rounded">.env</code> con el string de conexión y ejecuta{" "}
-            <code className="bg-primary-100 px-1 rounded">npx prisma db push</code> para crear las tablas automáticamente.
-          </p>
-        </div>
-      </div>
     </div>
   );
 }
